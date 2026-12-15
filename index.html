@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Monsoon Drift</title>
+  <meta name="claude:search" content="Monsoon Drift is a 3D browser game where you steer a wooden boat along a winding river through green Bengal countryside with paddy fields, palm trees and a small village. You switch the weather between sunny, cloudy, fog, monsoon rain with lightning and a windy storm, while day and night pass on their own. Similar to a relaxing weather sandbox or boat simulator." />
+  <meta name="description" content="Steer a wooden boat down a Bengal river while you change the weather. Day and night pass on their own." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛶</text></svg>" />
+  <style>
+    :root { --glass: rgba(12, 16, 20, 0.55); --line: rgba(255, 255, 255, 0.14); --text: #f2f5f7; --muted: rgba(242, 245, 247, 0.65); --accent: #f4c84a; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0f14; color: var(--text); font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+    #app { position: fixed; inset: 0; }
+    #app canvas { display: block; touch-action: none; }
+    .glass { background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(12px) saturate(1.3); -webkit-backdrop-filter: blur(12px) saturate(1.3); border-radius: 16px; }
+    button { font: inherit; color: inherit; cursor: pointer; }
+
+    #loading { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: radial-gradient(ellipse at 50% 60%, #1d3b38, #070b10 70%); transition: opacity 0.9s ease; }
+    #loading.done { opacity: 0; pointer-events: none; }
+    #loading h1 { margin: 0 0 6px; font-size: clamp(26px, 4vw, 44px); letter-spacing: -0.02em; text-align: center; }
+    #loading p { margin: 0; color: var(--muted); text-align: center; }
+    .bar { width: 220px; height: 3px; background: rgba(255,255,255,0.1); border-radius: 3px; margin: 22px auto 0; overflow: hidden; }
+    .bar i { display: block; height: 100%; width: 40%; background: var(--accent); border-radius: 3px; animation: slide 1.1s ease-in-out infinite; }
+    @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+
+    #status { position: fixed; top: 16px; left: 16px; padding: 12px 16px; min-width: 210px; z-index: 5; }
+    #status .title { font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); }
+    #status .row { display: flex; align-items: baseline; gap: 10px; margin-top: 4px; }
+    #clock { font-size: 32px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+    #phase { color: var(--accent); font-weight: 600; }
+    #status .meta { display: flex; gap: 14px; font-size: 13px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
+    #status .meta b { color: var(--text); font-weight: 600; }
+
+    #tools { position: fixed; top: 16px; right: 16px; display: flex; gap: 8px; z-index: 5; }
+    #tools button { padding: 9px 13px; font-size: 14px; font-weight: 600; }
+
+    #weather { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 6px; padding: 6px; z-index: 5; }
+    #weather button { display: flex; align-items: center; gap: 7px; padding: 10px 14px; border: 0; background: transparent; border-radius: 11px; font-size: 14px; font-weight: 600; color: var(--muted); transition: background .2s, color .2s; }
+    #weather button:hover { background: rgba(255,255,255,0.08); color: var(--text); }
+    #weather button.on { background: var(--accent); color: #17140a; }
+    #weather .ic { font-size: 18px; }
+    #weather kbd { font: 600 11px ui-monospace, monospace; opacity: 0.55; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; }
+
+    #help { position: fixed; right: 16px; top: 68px; width: 290px; padding: 16px 18px; z-index: 6; font-size: 14px; line-height: 1.5; opacity: 0; transform: translateY(-6px); pointer-events: none; transition: opacity .3s, transform .3s; }
+    #help.show, #help.intro { opacity: 1; transform: none; pointer-events: auto; }
+    #help h3 { margin: 0 0 8px; font-size: 15px; }
+    #help .k { display: grid; grid-template-columns: 92px 1fr; gap: 4px 10px; }
+    #help kbd { font: 600 12px ui-monospace, monospace; background: rgba(255,255,255,0.1); border-radius: 5px; padding: 1px 6px; }
+    #help p { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+
+    #joy { position: fixed; left: 22px; bottom: 96px; width: 120px; height: 120px; border-radius: 50%; z-index: 6; display: none; touch-action: none; }
+    #joy-knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: rgba(244, 200, 74, 0.85); box-shadow: 0 4px 14px rgba(0,0,0,0.4); transition: transform .05s; }
+    @media (pointer: coarse) { #joy { display: block; } #weather kbd, #help .keys-only { display: none; } }
+    @media (max-width: 720px) {
+      #weather { left: 8px; right: 8px; transform: none; justify-content: space-between; bottom: 10px; }
+      #weather button { flex-direction: column; gap: 2px; padding: 8px 6px; font-size: 11px; flex: 1; }
+      #status { min-width: 0; padding: 10px 12px; } #clock { font-size: 24px; }
+      #status { right: 132px; } #status .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #tools { flex-direction: column; } #tools button { padding: 7px 9px; font-size: 12px; }
+      #help { width: calc(100% - 32px); top: auto; bottom: 236px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+
+  <div id="loading">
+    <div>
+      <h1>Monsoon Drift</h1>
+      <p id="loading-text">Starting…</p>
+      <div class="bar"><i></i></div>
+    </div>
+  </div>
+
+  <div id="status" class="glass">
+    <div class="title">Monsoon Drift · <span id="w-name">Sunny</span></div>
+    <div class="row"><span id="clock">--:--</span><span id="phase"></span></div>
+    <div class="meta"><span>Time <b id="speed">1.0×</b></span><span>Boat <b id="knots">0.0 kn</b></span></div>
+  </div>
+
+  <div id="tools">
+    <button id="btn-cam" class="glass" title="Camera (C)">🚣 Chase</button>
+    <button id="btn-sound" class="glass" title="Sound (M)">🔊 Sound</button>
+    <button id="btn-help" class="glass">❔</button>
+  </div>
+
+  <div id="help" class="glass intro">
+    <h3>How to play</h3>
+    <div class="k keys-only">
+      <span><kbd>W</kbd> <kbd>S</kbd></span><span>Row forward / back</span>
+      <span><kbd>A</kbd> <kbd>D</kbd></span><span>Steer left / right</span>
+      <span><kbd>1</kbd>–<kbd>5</kbd></span><span>Change the weather</span>
+      <span><kbd>C</kbd></span><span>Chase · first person · orbit</span>
+      <span><kbd>M</kbd> · <kbd>H</kbd></span><span>Sound · this help</span>
+    </div>
+    <p>In first person or orbit, drag to look around (orbit: scroll to zoom; first person: double-click to look ahead). On a phone, use the joystick. Time passes by itself, sometimes faster, sometimes slower.</p>
+  </div>
+
+  <div id="weather" class="glass"></div>
+  <div id="joy" class="glass"><div id="joy-knob"></div></div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
