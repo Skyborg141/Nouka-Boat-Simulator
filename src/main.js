@@ -1,0 +1,287 @@
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { makeTextures } from "./textures.js";
+import { buildTerrain, heightAt, WATER_Y, villageCenter, riverX } from "./world.js";
+import { buildWater } from "./water.js";
+import { buildSky } from "./sky.js";
+import { wind, buildGrass, buildTrees, buildFlowers, buildBirds, buildFireflies } from "./nature.js";
+import { buildVillage } from "./village.js";
+import { buildBoat } from "./boat.js";
+import { createAtmosphere, WEATHERS, WEATHER_KEYS } from "./atmosphere.js";
+import { createAudio } from "./audio.js";
+import { lerp } from "./noise.js";
+import { buildAnimals } from "./animals.js";
+import { buildPeople } from "./people.js";
+
+const $ = (id) => document.getElementById(id);
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+const params = new URLSearchParams(location.search);
+
+async function init() {
+  const status = (s) => { $("loading-text").textContent = s; return nextFrame(); };
+  await status("Painting textures…");
+
+  // ---- Renderer ----
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, params.has("low") ? 1 : 1.5));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  $("app").appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 2500);
+  // Wider view in portrait and in first person (camMode is read when called, after it is set)
+  const fitFov = () => { camera.fov = (camera.aspect < 1 ? 72 : 55) + (camMode === "first" ? 14 : 0); camera.updateProjectionMatrix(); };
+
+  const T = makeTextures();
+  await status("Shaping the river and fields…");
+  const sky = buildSky();
+  scene.add(sky.mesh);
+  const terrain = buildTerrain(T);
+  scene.add(terrain);
+  const water = buildWater(T);
+  scene.add(water);
+
+  await status("Growing trees and rice…");
+  buildGrass(scene);
+  const trees = buildTrees(scene, T);
+  await status("Building the village…");
+  const village = buildVillage(scene, T);
+  const flowers = buildFlowers(scene, village.garden);
+  const birds = buildBirds(scene); // crows over the village
+  const egretFlock = buildBirds(scene, { color: 0xf4f4ef, count: 9, height: 17, size: 1.6, flap: 5.5, speed: 0.035, radius: [70, 150], spread: 18, seed: 777,
+    center: () => ({ x: riverX(0) + 110, z: 0 }) }); // white egrets over the paddies
+  await status("Letting the animals out…");
+  const animals = buildAnimals(scene);
+  const people = buildPeople(scene, village);
+  const fireflies = buildFireflies(scene, T, trees.spots);
+  const boat = buildBoat(scene, T);
+
+  const atmo = createAtmosphere({ scene, renderer, sky, T });
+  const audio = createAudio();
+  atmo.onThunder = (d) => audio.thunder(d);
+  if (params.get("weather") && WEATHERS[params.get("weather")]) atmo.setWeather(params.get("weather"));
+  if (params.get("hour")) atmo.env.hour = Number(params.get("hour")) % 24;
+  if (params.has("weather")) Object.assign(atmo.env.cur, WEATHERS[atmo.env.weather]); // start fully in that weather
+
+  // ---- Post-processing: HDR, multisampled, bloom for sun, windows, lanterns, lightning ----
+  const rt = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, { type: THREE.HalfFloatType, samples: 4 });
+  const composer = new EffectComposer(renderer, rt);
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.addPass(new RenderPass(scene, camera));
+  const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.4, 0.55, 0.9);
+  composer.addPass(bloom);
+  composer.addPass(new OutputPass());
+
+  // ---- Cameras: chase (behind the boat) and free orbit ----
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enabled = false;
+  controls.enableDamping = true;
+  controls.maxPolarAngle = Math.PI * 0.47;
+  controls.minDistance = 6; controls.maxDistance = 260;
+  const CAMS = ["chase", "first", "orbit"];
+  const CAM_LABEL = { chase: "🚣 Chase", first: "👁 First person", orbit: "🎥 Orbit" };
+  let camMode = CAMS.includes(params.get("cam")) ? params.get("cam") : "chase";
+  const nextCam = () => setCam(CAMS[(CAMS.indexOf(camMode) + 1) % CAMS.length]);
+  // First person: drag to look around (yaw all the way round, pitch ±70°); double-click to look ahead again
+  let fpYaw = 0, fpPitch = -0.05, fpDrag = null;
+  const qBody = new THREE.Quaternion(), qLook = new THREE.Quaternion(), eLook = new THREE.Euler(0, 0, 0, "YXZ");
+  function placeFirst() {
+    boat.eye.getWorldPosition(camera.position);
+    boat.body.getWorldQuaternion(qBody);
+    eLook.set(fpPitch, Math.PI + fpYaw, 0);
+    camera.quaternion.copy(qBody).multiply(qLook.setFromEuler(eLook));
+  }
+  renderer.domElement.addEventListener("pointerdown", (e) => { if (camMode === "first") { fpDrag = { x: e.clientX, y: e.clientY, id: e.pointerId }; renderer.domElement.setPointerCapture(e.pointerId); } });
+  renderer.domElement.addEventListener("pointermove", (e) => {
+    if (!fpDrag || e.pointerId !== fpDrag.id) return;
+    fpYaw -= (e.clientX - fpDrag.x) * 0.005;
+    fpPitch = Math.max(-1.2, Math.min(1.2, fpPitch - (e.clientY - fpDrag.y) * 0.004));
+    fpDrag.x = e.clientX; fpDrag.y = e.clientY;
+  });
+  const endDrag = () => { fpDrag = null; };
+  renderer.domElement.addEventListener("pointerup", endDrag);
+  renderer.domElement.addEventListener("pointercancel", endDrag);
+  renderer.domElement.addEventListener("dblclick", () => { if (camMode === "first") { fpYaw = 0; fpPitch = -0.05; } });
+  const boatPos = new THREE.Vector3(), lastBoat = new THREE.Vector3(), lookAt = new THREE.Vector3(), want = new THREE.Vector3();
+  function placeChase(snap) {
+    const f = boat.forward;
+    want.set(boatPos.x - f.x * 13, boatPos.y + 5.2, boatPos.z - f.z * 13);
+    const k = snap ? 1 : 0.06;
+    camera.position.lerp(want, k);
+    lookAt.lerp(new THREE.Vector3(boatPos.x + f.x * 6, boatPos.y + 1.5, boatPos.z + f.z * 6), snap ? 1 : 0.12);
+    camera.lookAt(lookAt);
+  }
+  function setCam(mode) {
+    camMode = mode;
+    fitFov();
+    controls.enabled = mode === "orbit";
+    if (mode === "orbit") { controls.target.copy(boatPos).setY(boatPos.y + 1.5); controls.update(); }
+    $("btn-cam").textContent = CAM_LABEL[mode];
+    if (mode === "first") { fpYaw = 0; fpPitch = -0.05; }
+  }
+
+  // ---- Input ----
+  const keys = {};
+  const input = { forward: 0, back: 0, left: 0, right: 0 };
+  const joy = { x: 0, y: 0 };
+  window.addEventListener("keydown", (e) => {
+    audio.start();
+    keys[e.code] = true;
+    const n = Number(e.key);
+    if (n >= 1 && n <= WEATHER_KEYS.length) chooseWeather(WEATHER_KEYS[n - 1]);
+    if (e.code === "KeyC") nextCam();
+    if (e.code === "KeyM") toggleSound();
+    if (e.code === "KeyH") $("help").classList.toggle("show");
+    $("help").classList.remove("intro");
+  });
+  window.addEventListener("keyup", (e) => { keys[e.code] = false; });
+  window.addEventListener("pointerdown", () => audio.start());
+
+  function readInput() {
+    input.forward = keys.KeyW || keys.ArrowUp ? 1 : Math.max(0, -joy.y);
+    input.back = keys.KeyS || keys.ArrowDown ? 1 : Math.max(0, joy.y);
+    input.left = keys.KeyA || keys.ArrowLeft ? 1 : Math.max(0, -joy.x);
+    input.right = keys.KeyD || keys.ArrowRight ? 1 : Math.max(0, joy.x);
+  }
+
+  // Touch joystick (phones and tablets)
+  const pad = $("joy"), knob = $("joy-knob");
+  let joyId = null;
+  const joyMove = (e) => {
+    const r = pad.getBoundingClientRect();
+    let x = (e.clientX - (r.left + r.width / 2)) / (r.width / 2), y = (e.clientY - (r.top + r.height / 2)) / (r.height / 2);
+    const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; }
+    joy.x = x; joy.y = y;
+    knob.style.transform = `translate(${x * 34}px, ${y * 34}px)`;
+  };
+  pad.addEventListener("pointerdown", (e) => { joyId = e.pointerId; pad.setPointerCapture(e.pointerId); joyMove(e); audio.start(); e.stopPropagation(); });
+  pad.addEventListener("pointermove", (e) => { if (e.pointerId === joyId) joyMove(e); });
+  const joyEnd = () => { joyId = null; joy.x = joy.y = 0; knob.style.transform = ""; };
+  pad.addEventListener("pointerup", joyEnd); pad.addEventListener("pointercancel", joyEnd);
+
+  // ---- HUD ----
+  const wbar = $("weather");
+  WEATHER_KEYS.forEach((k, i) => {
+    const b = document.createElement("button");
+    b.dataset.w = k;
+    b.innerHTML = `<span class="ic">${WEATHERS[k].icon}</span><span>${WEATHERS[k].label}</span><kbd>${i + 1}</kbd>`;
+    b.onclick = () => { audio.start(); chooseWeather(k); };
+    wbar.appendChild(b);
+  });
+  function chooseWeather(k) {
+    atmo.setWeather(k);
+    wbar.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.w === k));
+    $("w-name").textContent = WEATHERS[k].label;
+  }
+  chooseWeather(atmo.env.weather);
+  function toggleSound() { audio.start(); const on = audio.toggle(); $("btn-sound").textContent = on ? "🔊 Sound" : "🔇 Muted"; }
+  $("btn-cam").onclick = nextCam;
+  $("btn-sound").onclick = toggleSound;
+  $("btn-help").onclick = () => $("help").classList.toggle("show");
+  setCam(camMode);
+
+  window.addEventListener("resize", () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    fitFov();
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    composer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // ---- First frame ----
+  boatPos.copy(boat.group.position);
+  boat.update(0.016, 0, input, { wind: 0.1, wave: 0.3, night: 0, light: 1 });
+  boatPos.copy(boat.group.position); lastBoat.copy(boatPos);
+  if (params.get("view") === "village") {
+    // Overview of the homestead (used for screenshots): orbit camera aimed at the courtyard
+    const v = villageCenter();
+    setCam("orbit");
+    camera.position.set(v.x + 55, 26, v.z - 38);
+    controls.target.set(v.x + 4, 2, v.z);
+    controls.update();
+  } else if (camMode === "orbit") { camera.position.set(boatPos.x - 35, 22, boatPos.z - 30); setCam("orbit"); } else if (camMode === "first") placeFirst(); else placeChase(true);
+  atmo.update(0.016, camera, boatPos);
+
+  $("loading").classList.add("done");
+  setTimeout(() => $("help").classList.remove("intro"), 9000);
+
+  const clock = new THREE.Clock();
+  let t = 0, hudT = 0;
+  function frame() {
+    const dt = Math.min(clock.getDelta(), 0.05);
+    t += dt;
+    readInput();
+    const env = atmo.env;
+    const waveAmp = 0.15 + env.wave * 1.25;
+
+    // Shared animation values
+    wind.uTime.value = t;
+    wind.uWind.value = env.wind;
+    wind.uWindDir.value.set(1, 0.35 + Math.sin(t * 0.05) * 0.2).normalize();
+
+    boat.update(dt, t, input, { wind: env.wind, wave: waveAmp, night: env.night * (1 - env.day * 0.5), light: env.light });
+    boatPos.copy(boat.group.position);
+
+    // Camera
+    if (camMode === "chase") placeChase(false);
+    else if (camMode === "first") placeFirst();
+    else {
+      // Orbit follows the boat
+      const delta = new THREE.Vector3().subVectors(boatPos, lastBoat);
+      camera.position.add(delta); controls.target.add(delta);
+      controls.update();
+    }
+    lastBoat.copy(boatPos);
+    // Never below the ground or the water
+    const ground = Math.max(heightAt(camera.position.x, camera.position.z), WATER_Y) + 1.2;
+    if (camMode !== "first" && camera.position.y < ground) camera.position.y = ground;
+
+    atmo.update(dt, camera, boatPos);
+    sky.mesh.position.copy(camera.position);
+
+    // World reacts to weather and time
+    const wu = water.userData.uniforms;
+    wu.uTime.value = t; wu.uAmp.value = waveAmp; wu.uRain.value = env.rain; wu.uFlow.value = 0.6 + env.wind * 0.8; wu.uDetail.value = 0.14 + env.wind * 0.42;
+    terrain.userData.uniforms.uWet.value = env.wet;
+    const glow = env.night;
+    village.windowMat.emissiveIntensity = glow * (2.2 + Math.sin(t * 7) * 0.08);
+    village.lanternMat.emissiveIntensity = glow * 3.5;
+    village.lights.forEach((l, i) => { l.intensity = glow * (5 + Math.sin(t * 9 + i * 2) * 0.6); });
+    flowers.bloom.value = lerp(0.15, 0.5 + 0.5 * Math.sin(t * 0.35), env.day) * (1 - env.rain * 0.4);
+    const birdsOut = env.day * (1 - env.rain) * (1 - env.cur.fog * 25) * (1 - env.wind * 0.6);
+    birds.update(t, birdsOut);
+    egretFlock.update(t, birdsOut);
+    animals.update(dt, t, boatPos, waveAmp);
+    people.update(dt, t, env, boatPos, camera);
+    fireflies.uniforms.uAlpha.value = env.night * (1 - env.rain) * (1 - env.wind);
+    bloom.strength = lerp(0.85, 0.35, env.day) + env.flash * 0.15;
+
+    try { audio.update(dt, env, boat.state.speed); } catch (e) { console.warn(e); } // sound must never stop the game
+
+    hudT -= dt;
+    if (hudT <= 0) {
+      hudT = 0.25;
+      $("clock").textContent = atmo.clock();
+      $("phase").textContent = atmo.phase();
+      $("speed").textContent = `${env.speed < 0.3 ? "⏸" : env.speed > 2 ? "⏩" : "▶"} ${env.speed.toFixed(1)}×`;
+      $("knots").textContent = `${Math.abs(boat.state.speed * 1.94).toFixed(1)} kn`;
+    }
+
+    composer.render(dt);
+    requestAnimationFrame(frame);
+  }
+  window.__app = { atmo, boat, setCam, scene, renderer, camera, controls, people, village };
+  requestAnimationFrame(frame);
+}
+
+init().catch((e) => {
+  console.error(e);
+  $("loading-text").textContent = "Your browser couldn't start WebGL 2. Try a recent Chrome, Edge, Firefox or Safari.";
+});
