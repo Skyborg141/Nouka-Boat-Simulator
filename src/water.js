@@ -1,7 +1,19 @@
 // River water: Gerstner waves (stronger with wind), flowing detail ripples, rain rings,
 // muddy shallows near the banks and sky reflections from the environment map.
+// The water surface travels with the boat: fine squares close by, growing toward the horizon.
 import * as THREE from "three";
-import { riverX, riverHalfWidth } from "./world.js";
+import { riverHalfWidth } from "./world.js";
+
+const FINE = 1.6, FINE_HALF = 150, FAR = 2700, GROW = 1.14;
+function axis() {
+  const pos = [0];
+  for (let x = FINE; x <= FINE_HALF; x += FINE) pos.push(x);
+  let x = pos[pos.length - 1], step = FINE;
+  while (x < FAR) { step *= GROW; x += step; pos.push(Math.min(x, FAR)); }
+  return [...pos.slice(1).reverse().map((v) => -v), ...pos];
+}
+// The river's width along z lives in a small texture the shader reads, refreshed as you travel
+const WTEX = 1024, WSTEP = 8;
 
 // [dirX, dirZ, wavelength m, steepness]
 const WAVES = [
@@ -28,19 +40,43 @@ const glslWaves = WAVES.map(([dx, dz, L, s]) => {
 }).join("\n");
 
 export function buildWater(T) {
-  const geo = new THREE.PlaneGeometry(240, 900, 140, 520);
-  geo.rotateX(-Math.PI / 2);
+  const ax = axis(), n = ax.length;
+  const pos = new Float32Array(n * n * 3);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = (j * n + i) * 3; pos[k] = ax[i]; pos[k + 2] = ax[j]; }
+  const idx = [];
+  for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) { const a = j * n + i, b = a + n; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(n * n * 3).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  geo.setIndex(idx);
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), FAR * 1.5);
+  const wdata = new Float32Array(WTEX);
+  const wtex = new THREE.DataTexture(wdata, WTEX, 1, THREE.RedFormat, THREE.FloatType);
+  wtex.minFilter = wtex.magFilter = THREE.NearestFilter;
   const uniforms = {
     uTime: { value: 0 }, uAmp: { value: 0.2 }, uRain: { value: 0 }, uFlow: { value: 0.6 },
     uNormal: { value: T.waterNormal }, uDetail: { value: 0.35 }, uLight: { value: 1 },
+    uWidth: { value: wtex }, uWidthZ0: { value: 0 },
   };
+  let wz0 = NaN;
+  function refreshWidth(z) {
+    wz0 = Math.round((z - (WTEX * WSTEP) / 2) / WSTEP) * WSTEP;
+    for (let i = 0; i < WTEX; i++) wdata[i] = riverHalfWidth(wz0 + i * WSTEP);
+    wtex.needsUpdate = true;
+    uniforms.uWidthZ0.value = wz0;
+  }
   const mat = new THREE.MeshStandardMaterial({ color: 0x22412f, roughness: 0.07, metalness: 0.0, envMapIntensity: 1.0 });
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
     const riverGlsl = `
       float riverX(float z) { return 26.0 * sin(z * 0.0105) + 11.0 * sin(z * 0.027 + 1.3); }
       float riverSlope(float z) { return 26.0 * 0.0105 * cos(z * 0.0105) + 11.0 * 0.027 * cos(z * 0.027 + 1.3); }
-      float riverHalf(float z) { return 27.0 + 6.0 * sin(z * 0.019 + 0.7); }
+      uniform sampler2D uWidth; uniform float uWidthZ0;
+      float riverHalf(float z) {
+        float f = clamp((z - uWidthZ0) / ${WSTEP.toFixed(1)}, 0.0, ${(WTEX - 1.001).toFixed(3)});
+        int i = int(floor(f));
+        return mix(texelFetch(uWidth, ivec2(i, 0), 0).r, texelFetch(uWidth, ivec2(min(i + 1, ${WTEX - 1}), 0), 0).r, fract(f));
+      }
     `;
     sh.vertexShader = sh.vertexShader
       .replace("#include <common>", `#include <common>
@@ -92,6 +128,8 @@ export function buildWater(T) {
           }
           return g;
         }`)
+      .replace("#include <clipping_planes_fragment>", `#include <clipping_planes_fragment>
+        if (vEdge > 1.6) discard; // far outside the river: that's land (or nothing)`)
       .replace("#include <normal_fragment_maps>", `
         // Flowing detail (downstream is +z)
         vec2 wuv = vWPos.xz * 0.045;
@@ -114,6 +152,12 @@ export function buildWater(T) {
   };
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
+  mesh.renderOrder = 2; // after the boats' invisible lids, so the river never shows inside a hull
   mesh.userData.uniforms = uniforms;
+  // Keep the surface under the boat (snapped to the fine grid so near waves don't swim)
+  mesh.userData.follow = (p) => {
+    mesh.position.set(Math.round(p.x / FINE) * FINE, 0, Math.round(p.z / FINE) * FINE);
+    if (!(Math.abs(p.z - (wz0 + (WTEX * WSTEP) / 2)) < (WTEX * WSTEP) / 2 - FAR - 200)) refreshWidth(p.z);
+  };
   return mesh;
 }

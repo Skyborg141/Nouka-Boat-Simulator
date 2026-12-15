@@ -1,5 +1,5 @@
 // Ambient sound made on the fly with Web Audio (no sound files):
-// rain, wind, thunder, water lapping, crickets at night and birdsong by day.
+// rain, wind, thunder, water lapping, crickets at night, birdsong by day and the boat's engine.
 export function createAudio() {
   let ctx = null, master = null, on = true;
   const g = {};
@@ -43,6 +43,20 @@ export function createAudio() {
     osc.connect(am).connect(cg).connect(master);
     osc.start(); lfo.start();
     g.crickets = { gain: cg, am };
+    // Diesel long-tail engine: a buzzy low tone, chopped into putt-putt beats that speed up with the throttle
+    const eng = ctx.createOscillator(); eng.type = "sawtooth"; eng.frequency.value = 46;
+    const eng2 = ctx.createOscillator(); eng2.type = "square"; eng2.frequency.value = 23;
+    const e2g = ctx.createGain(); e2g.gain.value = 0.35;
+    const ef = ctx.createBiquadFilter(); ef.type = "lowpass"; ef.frequency.value = 320; ef.Q.value = 2;
+    const chop = ctx.createGain(); chop.gain.value = 0.55;
+    const beat = ctx.createOscillator(); beat.type = "square"; beat.frequency.value = 6;
+    const beatG = ctx.createGain(); beatG.gain.value = 0.45;
+    beat.connect(beatG).connect(chop.gain);
+    const eg = ctx.createGain(); eg.gain.value = 0;
+    eng.connect(ef); eng2.connect(e2g).connect(ef);
+    ef.connect(chop).connect(eg).connect(master);
+    eng.start(); eng2.start(); beat.start();
+    g.engine = { gain: eg, eng, eng2, beat, ef };
   }
 
   function chirp() {
@@ -70,8 +84,14 @@ export function createAudio() {
   }
 
   let chirpT = 0;
-  function update(dt, env, boatSpeed) {
+  function update(dt, env, boatSpeed, rpm = 0.25) {
     if (!ctx) return;
+    const now = ctx.currentTime, E = g.engine;
+    E.eng.frequency.setTargetAtTime(38 + rpm * 52, now, 0.25);
+    E.eng2.frequency.setTargetAtTime(19 + rpm * 26, now, 0.25);
+    E.beat.frequency.setTargetAtTime(4.5 + rpm * 9, now, 0.25);
+    E.ef.frequency.setTargetAtTime(220 + rpm * 520, now, 0.25);
+    E.gain.gain.setTargetAtTime(0.07 + rpm * 0.16, now, 0.3);
     const s = (p, v) => p.gain.gain.setTargetAtTime(v, ctx.currentTime, 0.4); // p.gain is a GainNode
     s(g.rain, env.rain * 0.35);
     s(g.rainLow, env.rain * 0.4);

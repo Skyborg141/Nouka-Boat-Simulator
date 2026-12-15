@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { rng, lerp } from "./noise.js";
-import { heightAt, riverX, riverHalfWidth, riverSigned, riverDist, villageCenter, VILLAGE, HALF, nearHome } from "./world.js";
+import { heightAt, riverX, riverHalfWidth, riverSigned, riverDist, villageCenter, VILLAGE, nearHome } from "./world.js";
 import { waveHeight } from "./water.js";
 
 const MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
@@ -34,10 +34,10 @@ const cyl = (r1, r2, h, s = 8) => new THREE.CylinderGeometry(r1, r2, h, s);
 const cone = (r, h, s = 8) => new THREE.ConeGeometry(r, h, s);
 
 // Land an animal may walk on: not the river, not inside the houses, not off the map
-const onLand = (x, z) => riverDist(x, z) > riverHalfWidth(z) + 4 && Math.abs(x) < HALF - 25 && Math.abs(z) < HALF - 25 && !nearHome(x, z, 4);
+export const onLand = (x, z) => riverDist(x, z) > riverHalfWidth(z) + 4 && heightAt(x, z) > 0.4 && !nearHome(x, z, 4);
 
 // ---------------------------------------------------------------- Cows and goats
-function quadruped({ coat, dark, horn, goat = false }) {
+export function quadruped({ coat, dark, horn, goat = false }) {
   const root = new THREE.Group();
   const s = new THREE.Group(); root.add(s);
   // Body (with a hump for zebu-type village cattle)
@@ -75,7 +75,7 @@ function quadruped({ coat, dark, horn, goat = false }) {
   return { root, scaler: s, neck, legs, tail: tailPivot };
 }
 
-function makeHerd(scene, { count, home, radius, kinds, seed, goat, speed }) {
+export function makeHerd(scene, { count, home, radius, kinds, seed, goat, speed }) {
   const r = rng(seed);
   const herd = [];
   for (let i = 0; i < count; i++) {
@@ -93,7 +93,7 @@ function makeHerd(scene, { count, home, radius, kinds, seed, goat, speed }) {
   return herd;
 }
 
-function updateHerd(herd, dt, t) {
+export function updateHerd(herd, dt, t) {
   for (const a of herd) {
     a.timer -= dt;
     if (a.timer <= 0) {
@@ -196,7 +196,7 @@ function updateDucks(D, dt, t, boatPos, amp) {
 }
 
 // ---------------------------------------------------------------- Egrets in the paddies
-function egret() {
+export function egret() {
   const g = new THREE.Group();
   g.add(mesh([
     part(sph(0.16), 0xf6f6f2, { sx: 0.85, sy: 0.85, sz: 1.6, y: 0.68, rx: -0.3 }),
@@ -219,7 +219,6 @@ function makeEgrets(scene) {
     const z = (r() - 0.5) * 520;
     const off = r() < 0.35 ? riverHalfWidth(z) + 1.5 + r() * 3 : riverHalfWidth(z) + 16 + r() * 70;
     const x = riverX(z) + off;
-    if (Math.abs(x) > HALF - 30) continue;
     const e = egret();
     e.g.position.set(x, heightAt(x, z), z);
     e.g.rotation.y = r() * Math.PI * 2;
@@ -230,7 +229,7 @@ function makeEgrets(scene) {
   return list;
 }
 
-function updateEgrets(list, dt, t) {
+export function updateEgrets(list, dt, t) {
   for (const e of list) {
     // Mostly still; now and then a quick dip of the beak into the water
     const c = (t + e.seed) % 7;

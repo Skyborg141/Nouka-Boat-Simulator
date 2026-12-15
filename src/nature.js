@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { rng, fbm, clamp } from "./noise.js";
-import { heightAt, riverDist, riverHalfWidth, riverSigned, riverX, villageCenter, HALF, nearHome } from "./world.js";
+import { heightAt, riverX, villageCenter } from "./world.js";
 
 export const wind = { uTime: { value: 0 }, uWind: { value: 0.2 }, uWindDir: { value: new THREE.Vector2(1, 0.35).normalize() } };
 
@@ -38,12 +38,6 @@ function addWind(material, { height = 1, bend = 1, flutter = 0 } = {}) {
 // Shadow-casting cut-out leaves need a matching depth material
 function alphaDepth(map) {
   return new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.5 });
-}
-
-const okForPlants = (x, z, margin = 3) => riverDist(x, z) > riverHalfWidth(z) + margin && Math.abs(x) < HALF - 5 && Math.abs(z) < HALF - 5;
-function nearVillageBuildings(x, z, r = 7) {
-  const v = villageCenter();
-  return Math.hypot(x - v.x, z - v.z) < 34 || nearHome(x, z, r);
 }
 
 // ---------------------------------------------------------------- Grass & rice
@@ -87,64 +81,6 @@ function grassMaterial(root, tip) {
         diffuseColor.rgb *= mix(vec3(${root.join(",")}), vec3(${tip.join(",")}), clamp(vH * 1.1, 0.0, 1.0));`);
   };
   return addWind(m, { height: 0.9, bend: 0.32 });
-}
-
-export function buildGrass(scene) {
-  const r = rng(201);
-  const geo = tuft(5, 0.11, 0.85, r);
-  const mat = grassMaterial([0.12, 0.2, 0.04], [0.42, 0.58, 0.2]);
-  const COUNT = 42000;
-  const mesh = new THREE.InstancedMesh(geo, mat, COUNT);
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color();
-  let n = 0;
-  for (let tries = 0; n < COUNT && tries < COUNT * 6; tries++) {
-    // Mostly along the banks and around the village, thinning out further away
-    const along = (r() - 0.5) * (HALF * 2 - 20);
-    const side = r() < 0.6 ? -1 : 1;
-    const off = riverHalfWidth(along) + 1.5 + Math.pow(r(), 1.8) * 150;
-    const x = riverX(along) + side * off, z = along;
-    if (!okForPlants(x, z, 1.2) || nearVillageBuildings(x, z)) continue;
-    if (side > 0 && off > riverHalfWidth(z) + 12 && Math.abs(z) < 320) continue; // paddy gets rice instead
-    if (fbm(x * 0.05, z * 0.05, { octaves: 2, seed: 33 }) < 0.38) continue; // patches
-    p.set(x, heightAt(x, z) - 0.05, z);
-    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * Math.PI * 2);
-    const sc = 0.55 + r() * 0.6;
-    s.set(sc, sc * (0.7 + r() * 0.6), sc);
-    mesh.setMatrixAt(n, m4.compose(p, q, s));
-    c.setHSL(0.23 + r() * 0.06, 0.45 + r() * 0.2, 0.36 + r() * 0.14);
-    mesh.setColorAt(n, c);
-    n++;
-  }
-  mesh.count = n;
-  mesh.receiveShadow = true;
-  scene.add(mesh);
-
-  // Rice: neat rows of small clumps in the paddy plots on the east bank
-  const rg = tuft(7, 0.05, 0.75, r);
-  const rmat = grassMaterial([0.16, 0.24, 0.04], [0.52, 0.62, 0.18]);
-  const RCOUNT = 30000;
-  const rice = new THREE.InstancedMesh(rg, rmat, RCOUNT);
-  let k = 0;
-  for (let tries = 0; k < RCOUNT && tries < RCOUNT * 4; tries++) {
-    const z = (r() - 0.5) * 620;
-    const side = riverHalfWidth(z) + 14 + r() * 200;
-    const x0 = riverX(z) + side;
-    const x = Math.round(x0 / 0.9) * 0.9 + (r() - 0.5) * 0.08; // rows
-    const cellX = ((x / 28) % 1 + 1) % 1, cellZ = ((z / 22) % 1 + 1) % 1;
-    if (Math.abs(cellX - 0.5) > 0.46 || Math.abs(cellZ - 0.5) > 0.46) continue; // keep ails clear
-    if (riverSigned(x, z) < riverHalfWidth(z) + 12 || Math.abs(x) > HALF - 10 || nearHome(x, z, 6)) continue;
-    p.set(x, heightAt(x, z) - 0.05, z);
-    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * Math.PI * 2);
-    const sc = 0.75 + r() * 0.4;
-    s.set(sc, sc, sc);
-    rice.setMatrixAt(k, m4.compose(p, q, s));
-    c.setHSL(0.2 + r() * 0.04, 0.6, 0.45 + r() * 0.1);
-    rice.setColorAt(k, c);
-    k++;
-  }
-  rice.count = k;
-  rice.receiveShadow = true;
-  scene.add(rice);
 }
 
 // ---------------------------------------------------------------- Broadleaf trees
@@ -199,80 +135,105 @@ function palmParts(r) {
   return { wood: trunk, leaves: mergeGeometries(fronds) };
 }
 
-function placeInstances(woodGeo, leafGeo, woodMat, leafMat, spots, scene) {
-  const w = new THREE.InstancedMesh(woodGeo, woodMat, spots.length);
-  const l = new THREE.InstancedMesh(leafGeo, leafMat, spots.length);
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color();
-  spots.forEach((sp, i) => {
-    p.set(sp.x, heightAt(sp.x, sp.z) - 0.2, sp.z);
-    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), sp.rot);
-    s.setScalar(sp.scale);
-    m4.compose(p, q, s);
-    w.setMatrixAt(i, m4); l.setMatrixAt(i, m4);
-    c.setHSL(0.27 + (sp.hue || 0), 0.5, 0.5 + (sp.light || 0)); l.setColorAt(i, c);
-  });
-  for (const m of [w, l]) { m.castShadow = true; m.receiveShadow = true; scene.add(m); }
-  l.customDepthMaterial = alphaDepth(leafMat.map);
-  return { wood: w, leaves: l };
+function bambooParts(r) {
+  // A clump of tall culms leaning outward, with feathery leaves on the upper half
+  const culms = [], cards = [];
+  for (let i = 0; i < 16; i++) {
+    const a = r() * Math.PI * 2, rr = r() * 0.9, h = 8 + r() * 4, lean = 0.06 + r() * 0.12;
+    const g = new THREE.CylinderGeometry(0.045, 0.065, h, 6, 4);
+    g.translate(0, h / 2, 0);
+    g.rotateZ(lean); g.rotateY(a);
+    g.translate(Math.cos(a) * rr, 0, Math.sin(a) * rr);
+    culms.push(g);
+    for (let k = 0; k < 9; k++) {
+      const t = 0.45 + r() * 0.55, c = new THREE.PlaneGeometry(1.5, 1.1);
+      const dir = new THREE.Vector3(r() - 0.5, r() * 0.3 - 0.1, r() - 0.5).normalize();
+      c.lookAt(dir); c.rotateZ(r() * Math.PI);
+      const along = new THREE.Vector3(0, t * h, 0).applyAxisAngle(new THREE.Vector3(0, 0, 1), lean).applyAxisAngle(new THREE.Vector3(0, 1, 0), a);
+      c.translate(along.x + Math.cos(a) * rr + dir.x * 0.7, along.y, along.z + Math.sin(a) * rr + dir.z * 0.7);
+      const n = c.attributes.normal;
+      for (let j = 0; j < n.count; j++) n.setXYZ(j, dir.x, 0.6, dir.z);
+      cards.push(c);
+    }
+  }
+  return { wood: mergeGeometries(culms), leaves: mergeGeometries(cards) };
 }
 
-export function buildTrees(scene, T) {
+// Kash: tall river-bank grass with soft white plumes (autumn on the chars)
+function kashMaterial() {
+  const m = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.9, metalness: 0 });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying float vH;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvH = position.y;");
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vH;")
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        diffuseColor.rgb *= mix(mix(vec3(0.2, 0.28, 0.08), vec3(0.52, 0.56, 0.3), clamp(vH / 1.2, 0.0, 1.0)), vec3(1.02, 0.98, 0.9), smoothstep(1.25, 1.5, vH));`);
+  };
+  return addWind(m, { height: 1.9, bend: 0.5 });
+}
+function kashTuft(r) {
+  const parts = [];
+  for (let i = 0; i < 8; i++) {
+    const g = bladeGeometry(0.07, 1.5 + r() * 0.4, 4);
+    g.rotateY(r() * Math.PI * 2); g.rotateX((r() - 0.5) * 0.5);
+    g.translate((r() - 0.5) * 0.3, 0, (r() - 0.5) * 0.3);
+    parts.push(g);
+  }
+  // Soft plumes: thin feathery strips fanning out and drooping from the tops
+  for (let i = 0; i < 9; i++) {
+    const g = new THREE.PlaneGeometry(0.05, 0.62, 1, 3);
+    const pos = g.attributes.position;
+    for (let j = 0; j < pos.count; j++) { const t = (pos.getY(j) + 0.31) / 0.62; pos.setX(j, pos.getX(j) * (0.6 + Math.sin(t * Math.PI) * 1.6)); pos.setZ(j, t * t * 0.18); }
+    g.translate(0, 0.31, 0);
+    g.rotateX(-0.25 - r() * 0.35);
+    g.rotateY(r() * Math.PI * 2);
+    g.translate((r() - 0.5) * 0.25, 1.3 + r() * 0.35, (r() - 0.5) * 0.25);
+    g.deleteAttribute("uv");
+    parts.push(g);
+  }
+  return mergeGeometries(parts);
+}
+
+// Everything plants need, built once and shared by every chunk of the river
+export function makePlantKit(T) {
   const r = rng(301);
+  const shared = (g) => { g.userData.shared = true; return g; };
   const barkMat = new THREE.MeshStandardMaterial({ map: T.bark, roughness: 0.95 });
   const leafMat = addWind(new THREE.MeshStandardMaterial({ map: T.leaves, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.8 }), { height: 9, bend: 0.22, flutter: 0.04 });
   const palmTrunkMat = new THREE.MeshStandardMaterial({ map: T.bark, color: 0xb8a088, roughness: 0.9 });
   const frondMat = addWind(new THREE.MeshStandardMaterial({ map: T.frond, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.75 }), { height: 11, bend: 0.5, flutter: 0.06 });
-
-  const v = villageCenter();
-  const tree = broadleafParts(r);
-  const spots = [];
-  const tryAdd = (list, x, z, minGap, extra = {}) => {
-    if (!okForPlants(x, z, 6) || nearVillageBuildings(x, z, 10)) return false;
-    if (list.some((s) => Math.hypot(s.x - x, s.z - z) < minGap)) return false;
-    list.push({ x, z, rot: r() * Math.PI * 2, scale: 0.8 + r() * 0.55, hue: (r() - 0.5) * 0.05, light: (r() - 0.5) * 0.1, ...extra });
-    return true;
+  const bambooMat = addWind(new THREE.MeshStandardMaterial({ color: 0x8a9a3a, roughness: 0.55 }), { height: 10, bend: 0.35 });
+  const bambooLeafMat = addWind(new THREE.MeshStandardMaterial({ map: T.leaves, color: 0xd8e890, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.75 }), { height: 10, bend: 0.35, flutter: 0.05 });
+  const tree = broadleafParts(r), palm = palmParts(r), bamboo = bambooParts(r);
+  for (const p of [tree, palm, bamboo]) { shared(p.wood); shared(p.leaves); }
+  const g = shared(tuft(5, 0.11, 0.85, r)), rice = shared(tuft(7, 0.05, 0.75, r)), kash = shared(kashTuft(r));
+  return {
+    grass: { geo: g, mat: grassMaterial([0.12, 0.2, 0.04], [0.42, 0.58, 0.2]) },
+    rice: { geo: rice, mat: grassMaterial([0.16, 0.24, 0.04], [0.52, 0.62, 0.18]) },
+    kash: { geo: kash, mat: kashMaterial() },
+    tree: { ...tree, woodMat: barkMat, leafMat, depth: alphaDepth(T.leaves) },
+    palm: { ...palm, woodMat: palmTrunkMat, leafMat: frondMat, depth: alphaDepth(T.frond) },
+    bamboo: { ...bamboo, woodMat: bambooMat, leafMat: bambooLeafMat, depth: alphaDepth(T.leaves) },
+    fruit: { geo: shared(new THREE.SphereGeometry(0.16, 8, 6)), mat: new THREE.MeshStandardMaterial({ color: 0xc0271e, roughness: 0.4 }) },
   };
-  // Around the village, along the west bank, and scattered on the east bank between fields
-  for (let i = 0; i < 400 && spots.length < 34; i++) { const a = r() * Math.PI * 2, d = 36 + r() * 60; tryAdd(spots, v.x + Math.cos(a) * d, v.z + Math.sin(a) * d, 9); }
-  for (let i = 0; i < 600 && spots.length < 90; i++) {
-    const z = (r() - 0.5) * 800, side = r() < 0.7 ? -1 : 1;
-    const off = riverHalfWidth(z) + 8 + r() * (side < 0 ? 120 : 10);
-    tryAdd(spots, riverX(z) + side * off, z, 10);
-  }
-  // Distant tree line around the edge of the world (hides the horizon)
-  for (let i = 0; i < 900 && spots.length < 260; i++) {
-    const t = r() * Math.PI * 2, rad = HALF - 25 - r() * 40;
-    tryAdd(spots, Math.cos(t) * rad, Math.sin(t) * rad, 11, { scale: 1.1 + r() * 0.6 });
-  }
-  const trees = placeInstances(tree.wood, tree.leaves, barkMat, leafMat, spots, scene);
+}
 
-  // Ripe fruit on the trees near the houses (the red fruit of the original scene)
-  const fruitSpots = spots.slice(0, 10);
-  const fruitGeo = new THREE.SphereGeometry(0.16, 8, 6);
-  const fruitMat = new THREE.MeshStandardMaterial({ color: 0xc0271e, roughness: 0.4 });
-  const fruits = new THREE.InstancedMesh(fruitGeo, fruitMat, fruitSpots.length * 14);
-  let fi = 0;
-  const m4 = new THREE.Matrix4();
-  for (const s of fruitSpots) {
-    for (let j = 0; j < 14; j++) {
-      const a = r() * Math.PI * 2, rr = (2.6 + r() * 1.2) * s.scale;
-      const x = s.x + Math.cos(a) * rr, z = s.z + Math.sin(a) * rr, y = heightAt(s.x, s.z) + (5.6 + r() * 1.8) * s.scale;
-      fruits.setMatrixAt(fi++, m4.makeTranslation(x, y, z));
-    }
-  }
-  fruits.castShadow = true;
-  scene.add(fruits);
-
-  // Coconut palms: along the banks and beside the houses
-  const palm = palmParts(r);
-  const pspots = [];
-  for (let i = 0; i < 300 && pspots.length < 14; i++) { const a = r() * Math.PI * 2, d = 20 + r() * 30; tryAdd(pspots, v.x + Math.cos(a) * d, v.z + Math.sin(a) * d, 6); }
-  for (let i = 0; i < 800 && pspots.length < 60; i++) {
-    const z = (r() - 0.5) * 800, side = r() < 0.6 ? -1 : 1;
-    tryAdd(pspots, riverX(z) + side * (riverHalfWidth(z) + 5 + r() * 14), z, 7);
-  }
-  placeInstances(palm.wood, palm.leaves, palmTrunkMat, frondMat, pspots, scene);
-  return { spots, trees };
+// Instanced copies of one plant: spots are { x, y, z, rot, scale, sy?, color? }
+export function plantInstances(geo, mat, spots, { shadow = true, depth = null } = {}) {
+  const m = new THREE.InstancedMesh(geo, mat, Math.max(1, spots.length));
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  spots.forEach((sp, i) => {
+    p.set(sp.x, sp.y, sp.z);
+    q.setFromAxisAngle(up, sp.rot);
+    s.set(sp.scale, sp.scale * (sp.sy || 1), sp.scale);
+    m.setMatrixAt(i, m4.compose(p, q, s));
+    if (sp.color) m.setColorAt(i, sp.color);
+  });
+  m.count = spots.length;
+  m.castShadow = shadow; m.receiveShadow = true;
+  if (depth) m.customDepthMaterial = depth;
+  m.computeBoundingSphere();
+  return m;
 }
 
 // ---------------------------------------------------------------- Flower garden
@@ -380,16 +341,12 @@ export function buildBirds(scene, opts = {}) {
 }
 
 // ---------------------------------------------------------------- Fireflies (night, no rain)
-export function buildFireflies(scene, T, spots) {
+// They hover over the land near the boat and are moved along as the boat travels.
+export function buildFireflies(scene, T) {
   const r = rng(601);
   const N = 260;
   const base = new Float32Array(N * 3), seed = new Float32Array(N);
-  for (let i = 0; i < N; i++) {
-    const s = spots[Math.floor(r() * Math.min(spots.length, 90))];
-    const x = s.x + (r() - 0.5) * 16, z = s.z + (r() - 0.5) * 16;
-    base[i * 3] = x; base[i * 3 + 1] = heightAt(x, z) + 0.6 + r() * 3; base[i * 3 + 2] = z;
-    seed[i] = r() * 100;
-  }
+  for (let i = 0; i < N; i++) seed[i] = r() * 100;
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(base, 3));
   g.setAttribute("aSeed", new THREE.BufferAttribute(seed, 1));
@@ -412,7 +369,27 @@ export function buildFireflies(scene, T, spots) {
   const pts = new THREE.Points(g, mat);
   pts.frustumCulled = false;
   scene.add(pts);
-  return { uniforms };
+  let next = 0, last = null;
+  return {
+    uniforms,
+    // Re-seat the fireflies that are furthest behind, a few at a time, over land near the boat
+    update(boatPos) {
+      if (!last) { last = boatPos.clone(); for (let i = 0; i < N * 3; i++) place(i % N); }
+      for (let k = 0; k < 6; k++) {
+        const i = next; next = (next + 1) % N;
+        if (Math.hypot(base[i * 3] - boatPos.x, base[i * 3 + 2] - boatPos.z) > 150 || base[i * 3 + 1] < -50) place(i);
+      }
+      function place(i) {
+        for (let tries = 0; tries < 12; tries++) {
+          const a = r() * Math.PI * 2, d = 12 + r() * 130;
+          const x = boatPos.x + Math.cos(a) * d, z = boatPos.z + Math.sin(a) * d, y = heightAt(x, z);
+          if (y > 0.4) { base[i * 3] = x; base[i * 3 + 1] = y + 0.6 + r() * 3; base[i * 3 + 2] = z; g.attributes.position.needsUpdate = true; return; }
+        }
+        base[i * 3 + 1] = -100; // nowhere to land (open water): hide it
+        g.attributes.position.needsUpdate = true;
+      }
+    },
+  };
 }
 
 export { addWind, clamp };

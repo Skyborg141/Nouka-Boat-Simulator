@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { rng, lerp } from "./noise.js";
-import { heightAt, riverX, riverHalfWidth, riverSigned, villageCenter, VILLAGE, homes, HALF } from "./world.js";
+import { heightAt, riverX, riverHalfWidth, riverSigned, villageCenter, VILLAGE, homes } from "./world.js";
 
 const MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0 });
 function part(geo, color, { x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1 } = {}) {
@@ -30,7 +30,7 @@ const SAREE = [0xc2185b, 0xe0a100, 0xd84315, 0x2e7d32, 0x6a1b9a, 0x1565c0, 0xb71
 const HAIR = 0x15110f;
 
 // ---------------------------------------------------------------- A person with joints
-function human(r, { female = false, kid = false, hat = false, prop = null } = {}) {
+export function human(r, { female = false, kid = false, hat = false, prop = null } = {}) {
   const pick = (a) => a[Math.floor(r() * a.length)];
   const skin = pick(SKIN), top = female ? pick(SAREE) : kid ? pick(SHIRT.concat(SAREE)) : pick(SHIRT);
   const lower = female ? top : kid ? 0x3a3a48 : pick(LUNGI);
@@ -86,7 +86,7 @@ function human(r, { female = false, kid = false, hat = false, prop = null } = {}
 }
 
 // Pose helpers (front is +z; arms swing forward with negative x rotation)
-function pose(p, k, t, ph) {
+export function pose(p, k, t, ph) {
   const [aR, aL] = p.arms, [lR, lL] = p.legs;
   let spine = 0, ar = [0.05, 0, 0], al = [0.05, 0, 0], lr = 0, ll = 0, drop = 0, spineYaw = 0;
   if (k === "walk" || k === "run") {

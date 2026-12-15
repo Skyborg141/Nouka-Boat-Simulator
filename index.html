@@ -31,6 +31,7 @@
     #phase { color: var(--accent); font-weight: 600; }
     #status .meta { display: flex; gap: 14px; font-size: 13px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
     #status .meta b { color: var(--text); font-weight: 600; }
+    #status .place { font-size: 12.5px; color: var(--text); margin-top: 5px; opacity: 0.85; white-space: nowrap; }
 
     #tools { position: fixed; top: 16px; right: 16px; display: flex; gap: 8px; z-index: 5; }
     #tools button { padding: 9px 13px; font-size: 14px; font-weight: 600; }
@@ -77,6 +78,7 @@
     <div class="title">Nouka · <span id="w-name">Sunny</span></div>
     <div class="row"><span id="clock">--:--</span><span id="phase"></span></div>
     <div class="meta"><span>Time <b id="speed">1.0×</b></span><span>Boat <b id="knots">0.0 kn</b></span></div>
+    <div class="place" id="place"></div>
   </div>
 
   <div id="tools">
@@ -88,13 +90,13 @@
   <div id="help" class="glass intro">
     <h3>How to play</h3>
     <div class="k keys-only">
-      <span><kbd>W</kbd> <kbd>S</kbd></span><span>Row forward / back</span>
+      <span><kbd>W</kbd> <kbd>S</kbd></span><span>Throttle / reverse</span>
       <span><kbd>A</kbd> <kbd>D</kbd></span><span>Steer left / right</span>
       <span><kbd>1</kbd>–<kbd>5</kbd></span><span>Change the weather</span>
       <span><kbd>C</kbd></span><span>Chase · first person · orbit</span>
       <span><kbd>M</kbd> · <kbd>H</kbd></span><span>Sound · this help</span>
     </div>
-    <p>In first person or orbit, drag to look around (orbit: scroll to zoom; first person: double-click to look ahead). On a phone, use the joystick. Time passes by itself, sometimes faster, sometimes slower.</p>
+    <p>In first person or orbit, drag to look around (orbit: scroll to zoom; first person: double-click to look ahead). On a phone, use the joystick. Time passes by itself, sometimes faster, sometimes slower. The river never ends: keep going to find other villages, paddy, bamboo forest, sandbars and the open mohona.</p>
   </div>
 
   <div id="weather" class="glass"></div>

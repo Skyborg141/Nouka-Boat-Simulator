@@ -5,10 +5,12 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { makeTextures } from "./textures.js";
-import { buildTerrain, heightAt, WATER_Y, villageCenter, riverX } from "./world.js";
+import { terrainMaterial, heightAt, WATER_Y, villageCenter, riverX, biomeAt, biomeName, BIOME_NAME, VILLAGE } from "./world.js";
+import { createChunks } from "./chunks.js";
+import { makeHouseKit } from "./hamlets.js";
 import { buildWater } from "./water.js";
 import { buildSky } from "./sky.js";
-import { wind, buildGrass, buildTrees, buildFlowers, buildBirds, buildFireflies } from "./nature.js";
+import { wind, makePlantKit, buildFlowers, buildBirds, buildFireflies } from "./nature.js";
 import { buildVillage } from "./village.js";
 import { buildBoat } from "./boat.js";
 import { createAtmosphere, WEATHERS, WEATHER_KEYS } from "./atmosphere.js";
@@ -43,25 +45,34 @@ async function init() {
   await status("Shaping the river and fields…");
   const sky = buildSky();
   scene.add(sky.mesh);
-  const terrain = buildTerrain(T);
-  scene.add(terrain);
+  const terrain = terrainMaterial(T);
   const water = buildWater(T);
   scene.add(water);
 
-  await status("Growing trees and rice…");
-  buildGrass(scene);
-  const trees = buildTrees(scene, T);
   await status("Building the village…");
-  const village = buildVillage(scene, T);
-  const flowers = buildFlowers(scene, village.garden);
-  const birds = buildBirds(scene); // crows over the village
+  // The home village, its people and animals are hand-placed; they hide when you're far away
+  const homeGroup = new THREE.Group();
+  scene.add(homeGroup);
+  const village = buildVillage(homeGroup, T);
+  const flowers = buildFlowers(homeGroup, village.garden);
+  // Flocks fly around a point that drifts along with the boat
+  const flockAt = new THREE.Vector3();
+  const birds = buildBirds(scene, { center: () => ({ x: flockAt.x - 70, z: flockAt.z + 90 }) }); // crows over the land
   const egretFlock = buildBirds(scene, { color: 0xf4f4ef, count: 9, height: 17, size: 1.6, flap: 5.5, speed: 0.035, radius: [70, 150], spread: 18, seed: 777,
-    center: () => ({ x: riverX(0) + 110, z: 0 }) }); // white egrets over the paddies
+    center: () => ({ x: flockAt.x + 110, z: flockAt.z + 40 }) }); // egrets over the fields, gulls over open water
   await status("Letting the animals out…");
-  const animals = buildAnimals(scene);
+  const animals = buildAnimals(homeGroup);
   const people = buildPeople(scene, village);
-  const fireflies = buildFireflies(scene, T, trees.spots);
+  const fireflies = buildFireflies(scene, T);
   const boat = buildBoat(scene, T);
+  // Start somewhere else on the river with ?z=metres (positive is downstream)
+  if (params.has("z")) { const z = Number(params.get("z")) || 0; boat.state.z = z; boat.state.x = riverX(z) - 6; }
+
+  await status("Shaping the river and fields…");
+  const chunks = createChunks(scene, { T, kit: makePlantKit(T), houseKit: makeHouseKit(T, village), terrainMat: terrain.mat });
+  chunks.prime(boat.state.z, 700);
+  await status("Growing trees and rice…");
+  chunks.prime(boat.state.z, 1100);
 
   const atmo = createAtmosphere({ scene, renderer, sky, T });
   const audio = createAudio();
@@ -219,14 +230,16 @@ async function init() {
     t += dt;
     readInput();
     const env = atmo.env;
-    const waveAmp = 0.15 + env.wave * 1.25;
+    // Open water: bigger swell and stronger wind on the waves
+    const reach = biomeAt(boat.state.z);
+    const waveAmp = Math.min(1.75, (0.15 + env.wave * 1.25) * (1 + reach.open * 0.4));
 
     // Shared animation values
     wind.uTime.value = t;
     wind.uWind.value = env.wind;
     wind.uWindDir.value.set(1, 0.35 + Math.sin(t * 0.05) * 0.2).normalize();
 
-    boat.update(dt, t, input, { wind: env.wind, wave: waveAmp, night: env.night * (1 - env.day * 0.5), light: env.light });
+    boat.update(dt, t, input, { wind: env.wind, wave: waveAmp, night: env.night * (1 - env.day * 0.5), light: env.light, rain: env.rain });
     boatPos.copy(boat.group.position);
 
     // Camera
@@ -248,22 +261,27 @@ async function init() {
 
     // World reacts to weather and time
     const wu = water.userData.uniforms;
+    water.userData.follow(boatPos);
+    chunks.update(dt, t, env, boatPos, camera, waveAmp);
+    homeGroup.visible = Math.abs(boatPos.z - VILLAGE.z) < 1900;
+    flockAt.lerp(boatPos, Math.min(1, dt * 0.05));
     wu.uTime.value = t; wu.uAmp.value = waveAmp; wu.uRain.value = env.rain; wu.uFlow.value = 0.6 + env.wind * 0.8; wu.uDetail.value = 0.14 + env.wind * 0.42;
-    terrain.userData.uniforms.uWet.value = env.wet;
+    terrain.uniforms.uWet.value = env.wet; terrain.uniforms.uTime.value = t;
     const glow = env.night;
     village.windowMat.emissiveIntensity = glow * (2.2 + Math.sin(t * 7) * 0.08);
     village.lanternMat.emissiveIntensity = glow * 3.5;
     village.lights.forEach((l, i) => { l.intensity = glow * (5 + Math.sin(t * 9 + i * 2) * 0.6); });
     flowers.bloom.value = lerp(0.15, 0.5 + 0.5 * Math.sin(t * 0.35), env.day) * (1 - env.rain * 0.4);
     const birdsOut = env.day * (1 - env.rain) * (1 - env.cur.fog * 25) * (1 - env.wind * 0.6);
-    birds.update(t, birdsOut);
+    birds.update(t, birdsOut * (1 - reach.open));
     egretFlock.update(t, birdsOut);
-    animals.update(dt, t, boatPos, waveAmp);
+    if (homeGroup.visible) animals.update(dt, t, boatPos, waveAmp);
+    fireflies.update(boatPos);
     people.update(dt, t, env, boatPos, camera);
     fireflies.uniforms.uAlpha.value = env.night * (1 - env.rain) * (1 - env.wind);
     bloom.strength = lerp(0.85, 0.35, env.day) + env.flash * 0.15;
 
-    try { audio.update(dt, env, boat.state.speed); } catch (e) { console.warn(e); } // sound must never stop the game
+    try { audio.update(dt, env, boat.state.speed, boat.state.rpm); } catch (e) { console.warn(e); } // sound must never stop the game
 
     hudT -= dt;
     if (hudT <= 0) {
@@ -272,12 +290,14 @@ async function init() {
       $("phase").textContent = atmo.phase();
       $("speed").textContent = `${env.speed < 0.3 ? "⏸" : env.speed > 2 ? "⏩" : "▶"} ${env.speed.toFixed(1)}×`;
       $("knots").textContent = `${Math.abs(boat.state.speed * 1.94).toFixed(1)} kn`;
+      const km = (boat.state.z - 18) / 1000;
+      $("place").textContent = `${BIOME_NAME[biomeName(boat.state.z)]} · ${Math.abs(km) < 0.05 ? "home" : `${Math.abs(km).toFixed(1)} km ${km > 0 ? "downstream" : "upstream"}`}`;
     }
 
     composer.render(dt);
     requestAnimationFrame(frame);
   }
-  window.__app = { atmo, boat, setCam, scene, renderer, camera, controls, people, village };
+  window.__app = { atmo, boat, setCam, scene, renderer, camera, controls, people, village, chunks, water };
   requestAnimationFrame(frame);
 }
 
