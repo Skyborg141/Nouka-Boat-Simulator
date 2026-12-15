@@ -1,8 +1,8 @@
-# Monsoon Drift
+# Nouka: Boat Simulator
 
 Steer a wooden *nouka* down a winding Bengal river, past villages, farmers and grazing cattle, while you change the weather. Day and night pass on their own, at a speed that drifts at random. Everything is drawn in real time in the browser with **Three.js**, and every texture, sound and model is generated in code.
 
-**Live demo:** https://monsoon-drift.vercel.app
+**Live demo:** https://nouka-boat-simulator.vercel.app
 
 | Sunny morning | Storm | Village at night |
 |---|---|---|
@@ -77,7 +77,7 @@ legacy-2d/       the original 2D PyOpenGL version (midpoint line and circle algo
 
 ## History
 
-Monsoon Drift began as *Dynamic Weather in Countryside*, a 2D PyOpenGL scene built from midpoint line and circle drawing algorithms. It's kept in [`legacy-2d/`](legacy-2d). Version 2 rebuilds the same countryside (river, boat, house, fruit tree, flower garden, birds, stars, rain, day and night) as a real-time 3D world and fills it with homesteads, villagers and animals.
+Nouka: Boat Simulator began as *Dynamic Weather in Countryside*, a 2D PyOpenGL scene built from midpoint line and circle drawing algorithms. It's kept in [`legacy-2d/`](legacy-2d). Version 2 rebuilds the same countryside (river, boat, house, fruit tree, flower garden, birds, stars, rain, day and night) as a real-time 3D world and fills it with homesteads, villagers and animals.
 
 ## License
 
