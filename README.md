@@ -1,12 +1,16 @@
 # Nouka: Boat Simulator
 
-Take a wooden engine *nouka* down an endless Bengal river, past villages, paddy fields, bamboo forest and sandbars, out to the open mohona where the land disappears, while you change the weather. Day and night pass on their own, at a speed that drifts at random. Everything is drawn in real time in the browser with **Three.js**, and every texture, sound and model is generated in code.
+Run contraband down an endless Bengal river in a wooden engine *nouka*: past villages, paddy fields, bamboo forest and sandbars, out to the open mohona where the land disappears. Outrun police and coast guard boats with sirens blaring, dodge rival gangs, crocodiles and tornadoes, earn coins, and buy faster, tougher boats. Or just cruise in free roam and change the weather. Day and night pass on their own, at a speed that drifts at random. Everything is drawn in real time in the browser with **Three.js**, and every texture, sound and model is generated in code.
 
 **Live demo:** https://nouka-boat-simulator.vercel.app
 
 | Sunny morning | Storm | Village at night |
 |---|---|---|
 | ![Sunny morning](docs/sunny-dusk.jpg) | ![Storm](docs/storm.jpg) | ![Village at night](docs/village-night.jpg) |
+| **Main menu** | **Boatyard** | **Tornado in a storm** |
+| ![Menu](docs/menu.jpg) | ![Boatyard](docs/boatyard.jpg) | ![Tornado](docs/tornado.jpg) |
+| **Police on your tail** | **Grenade incoming** | **Crocodile charging** |
+| ![Police chase](docs/police.jpg) | ![Grenade](docs/grenade.jpg) | ![Crocodile](docs/crocodile.jpg) |
 | **Mohona: open water** | **Char sandbars** | **Bamboo forest in fog** |
 | ![Open water](docs/open-water.jpg) | ![Char sandbars](docs/char.jpg) | ![Bamboo forest](docs/forest.jpg) |
 | **Monsoon** | **The homestead** | **Long-tail engine** |
@@ -16,13 +20,34 @@ Take a wooden engine *nouka* down an endless Bengal river, past villages, paddy 
 
 ---
 
+## The game
+
+**Menu:** Play (continue your campaign), New game, Free roam, Boatyard, Load game, Save game, Quit game. `Esc` or ⏸ opens the pause menu during play (resume, save, load, restart level, main menu, quit).
+
+**The story.** You're a smuggler working for the gangs upstream. Each level loads contraband onto your boat (hash, pills, hemp, guns, bootleg liquor, powder) and sends you to a buyer at a ghat further downstream: stop inside the golden ring to hand over the goods. Each run starts where the last one ended, so the campaign is one long journey down the river. Levels get longer and more dangerous, and the weather is set by the level (it can turn half-way). Pay depends on the level and your boat's cargo capacity, plus a bonus for hull left intact and for beating the par time. Coins floating on the river are yours to grab.
+
+**Dangers** (each one is telegraphed so a careful skipper can dodge it):
+- **Crocodiles** lurk half-submerged. When you get close one lifts its head, then charges. Outrun it or turn away.
+- **Police and coast guard patrol boats** (police on the river, coast guard on the wide water) spot you, switch on their sirens and flashing lights, and chase you, riding alongside while a marksman tracks you with a red aiming line. When it flashes the aim is locked: change speed or course. Faster boats can outrun them.
+- **Rival gang grenadiers** (red headbands) on the banks, or on boats out in open water, lob grenades; a red ring marks where each will land. Get out of the ring.
+- **Tornadoes** touch down during storms, pulling boats in and spinning them around. Full throttle away.
+
+**Crashes:** boats can't pass through each other. Ramming a bank, a sandbar, a patrol boat, a gang boat, a moored fishing boat or the ghat bounces you off and damages the hull, more the faster you hit (free roam bounces you but does no damage).
+
+Hits damage the hull (armour soaks some). At zero the boat sinks: retry the level, keeping the coins you picked up.
+
+**Boatyard.** Six boats with their own stats (speed, handling, hull, armour, cargo pay): Dingi Nouka (free), Sampan, Panshi, Balam, River Trawler and Speedboat. Each boat has three upgrade tracks (engine, hull, armour), three levels each.
+
+**Saving.** Three save slots plus an autosave after every delivery and purchase, stored in your browser. Saves can be downloaded as a file and loaded on another device. Ranks go from Errand Runner to Courier, Smuggler, River Boss and Kingpin of the Padma.
+
 ## What you control
 
 | Input | Action |
 |---|---|
 | `W` / `S` or ↑ / ↓ | Throttle / reverse |
 | `A` / `D` or ← / → | Steer |
-| `1`–`5` or the buttons | Sunny · Cloudy · Fog · Monsoon · Storm |
+| `1`–`5` or the buttons | Sunny · Cloudy · Fog · Monsoon · Storm (free roam) |
+| `Esc` / `P` or ⏸ | Pause menu: save, load, restart, quit |
 | `C` | Cycle cameras: chase · first person from the bow (drag to look, double-click to face ahead) · free orbit (drag to look, scroll to zoom) |
 | `M` · `H` | Sound on/off · help |
 | Phone | Joystick to steer, buttons for weather |
@@ -61,7 +86,7 @@ npm run dev        # http://localhost:5173
 npm run build      # production build in dist/
 ```
 
-URL options, handy for screenshots: `?weather=storm`, `?hour=18.5`, `?cam=first` or `?cam=orbit`, `?view=village`, `?z=2500` (start that many metres downstream; negative is upstream), `?low` (lower resolution for older laptops).
+URL options, handy for testing and screenshots: `?level=5` (start that level), `?free=1` (free roam), `?weather=storm`, `?hour=18.5`, `?cam=first` or `?cam=orbit`, `?view=village`, `?z=2500` (start that many metres downstream; negative is upstream), `?low` (lower resolution for older laptops).
 
 ## Deploy on Vercel
 
@@ -82,8 +107,12 @@ src/
   animals.js     cows, goats, ducks and egrets with simple walking and grazing behaviour
   people.js      villagers with jointed bodies, daily activities, waving and going home
   village.js     the home village: houses, haystacks, fence, ghat, lanterns
-  boat.js        boat, engine and boatman, steering, wave riding, bilge water, spray, smoke, wake
-  audio.js       synthesized ambient sound
+  boat.js        the six boats, engines and boatman, steering, damage and sinking, bilge water, spray, smoke, wake
+  audio.js       synthesized ambient sound and sound effects
+  game/
+    game.js      menus, levels, drop-offs, crash physics, HUD, boatyard, save and load screens
+    hazards.js   police and coast guard boats, gang grenadiers, crocodiles, tornadoes, coins and the drop-off ghat
+    data.js      boats and upgrades, level generator, save files
   textures.js    every texture, painted in code
   noise.js       seeded random numbers and fractal noise
 legacy-2d/       the original 2D PyOpenGL version (midpoint line and circle algorithms)
@@ -91,7 +120,7 @@ legacy-2d/       the original 2D PyOpenGL version (midpoint line and circle algo
 
 ## History
 
-Nouka: Boat Simulator began as *Dynamic Weather in Countryside*, a 2D PyOpenGL scene built from midpoint line and circle drawing algorithms. It's kept in [`legacy-2d/`](legacy-2d). Version 2 rebuilds the same countryside (river, boat, house, fruit tree, flower garden, birds, stars, rain, day and night) as a real-time 3D world and fills it with homesteads, villagers and animals. Version 3 makes the river endless and gives the boat an engine.
+Nouka: Boat Simulator began as *Dynamic Weather in Countryside*, a 2D PyOpenGL scene built from midpoint line and circle drawing algorithms. It's kept in [`legacy-2d/`](legacy-2d). Version 2 rebuilds the same countryside (river, boat, house, fruit tree, flower garden, birds, stars, rain, day and night) as a real-time 3D world and fills it with homesteads, villagers and animals. Version 3 makes the river endless and gives the boat an engine. Version 4 turns it into a game: a smuggling story with police chases, crashes, coins, boats to buy and save files.
 
 ## License
 

@@ -57,6 +57,54 @@ export function createAudio() {
     ef.connect(chop).connect(eg).connect(master);
     eng.start(); eng2.start(); beat.start();
     g.engine = { gain: eg, eng, eng2, beat, ef };
+    // Tornado: a deep roaring wind loop, silent until one is near
+    g.tornado = loop(brownBuf, "bandpass", 160, 0.8);
+    // Police siren: a two-tone wail, silent until a patrol boat is chasing you
+    const sir = ctx.createOscillator(); sir.type = "sawtooth"; sir.frequency.value = 760;
+    const two = ctx.createOscillator(); two.type = "square"; two.frequency.value = 0.9;
+    const twoG = ctx.createGain(); twoG.gain.value = 140;
+    two.connect(twoG).connect(sir.frequency);
+    const sf = ctx.createBiquadFilter(); sf.type = "bandpass"; sf.frequency.value = 1100; sf.Q.value = 0.8;
+    const sg = ctx.createGain(); sg.gain.value = 0;
+    sir.connect(sf).connect(sg).connect(master);
+    sir.start(); two.start();
+    g.siren = { gain: sg };
+  }
+
+  // One-off sound effects for the game: gunfire, explosions, bites, coins…
+  function burst(dur, type, freq, q, vol, at = 0, buf = noiseBuf) {
+    const t = ctx.currentTime + at;
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const f = ctx.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(freq, t); f.Q.value = q;
+    const gg = ctx.createGain(); gg.gain.setValueAtTime(vol, t); gg.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f).connect(gg).connect(master); src.start(t, Math.random() * 1.5); src.stop(t + dur + 0.05);
+    return f;
+  }
+  function tone(freq, dur, type = "sine", vol = 0.2, at = 0, to = null) {
+    const t = ctx.currentTime + at;
+    const o = ctx.createOscillator(); o.type = type; o.frequency.setValueAtTime(freq, t);
+    if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
+    const gg = ctx.createGain(); gg.gain.setValueAtTime(0.0001, t); gg.gain.exponentialRampToValueAtTime(vol, t + 0.01); gg.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(gg).connect(master); o.start(t); o.stop(t + dur + 0.05);
+  }
+  function sfx(kind, vol = 1) {
+    if (!ctx || !on || vol < 0.02) return;
+    vol = Math.min(vol, 1.2);
+    switch (kind) {
+      case "shot": burst(0.35, "highpass", 700, 0.5, 0.9 * vol); burst(0.18, "lowpass", 300, 1, 1.0 * vol, 0, brownBuf); break;
+      case "whiz": { const f = burst(0.22, "bandpass", 3200, 4, 0.5 * vol); f.frequency.exponentialRampToValueAtTime(900, ctx.currentTime + 0.22); break; }
+      case "boom": { const f = burst(1.8, "lowpass", 900, 0.7, 1.6 * vol, 0, brownBuf); f.frequency.exponentialRampToValueAtTime(90, ctx.currentTime + 1.6); tone(70, 0.9, "sine", 0.7 * vol, 0, 28); burst(0.9, "bandpass", 700, 0.6, 0.35 * vol, 0.05); break; }
+      case "splash": burst(0.5, "lowpass", 1100, 0.8, 0.5 * vol); break;
+      case "hit": burst(0.12, "bandpass", 1700, 2, 1.0 * vol); burst(0.25, "lowpass", 420, 1, 0.8 * vol, 0, brownBuf); tone(180, 0.12, "square", 0.08 * vol); break;
+      case "bite": burst(0.06, "bandpass", 2400, 3, 1.0 * vol); burst(0.06, "bandpass", 2000, 3, 1.0 * vol, 0.1); tone(75, 0.45, "sawtooth", 0.25 * vol, 0.02, 55); break;
+      case "coin": tone(1320, 0.12, "triangle", 0.18 * vol); tone(1760, 0.22, "triangle", 0.18 * vol, 0.07); break;
+      case "deliver": [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.35, "triangle", 0.2 * vol, i * 0.11)); break;
+      case "sink": tone(220, 1.8, "sawtooth", 0.12 * vol, 0, 55); burst(2.2, "lowpass", 500, 0.7, 0.6 * vol, 0, brownBuf); break;
+      case "warn": tone(880, 0.09, "square", 0.06 * vol); tone(880, 0.09, "square", 0.06 * vol, 0.14); break;
+      case "crash": burst(0.5, "lowpass", 380, 1, 1.4 * vol, 0, brownBuf); burst(0.22, "bandpass", 1300, 1.5, 1.0 * vol, 0.01); burst(0.15, "bandpass", 2600, 2, 0.6 * vol, 0.05); tone(60, 0.35, "sine", 0.6 * vol, 0, 35); break;
+      case "click": tone(700, 0.05, "triangle", 0.12 * vol); break;
+      case "buy": tone(988, 0.1, "triangle", 0.15 * vol); tone(1318, 0.25, "triangle", 0.15 * vol, 0.08); break;
+    }
   }
 
   function chirp() {
@@ -83,7 +131,7 @@ export function createAudio() {
     src.connect(f).connect(gg).connect(master); src.start(t); src.stop(t + 4.2);
   }
 
-  let chirpT = 0;
+  let chirpT = 0, tornadoLevel = 0, sirenLevel = 0;
   function update(dt, env, boatSpeed, rpm = 0.25) {
     if (!ctx) return;
     const now = ctx.currentTime, E = g.engine;
@@ -99,6 +147,9 @@ export function createAudio() {
     s(g.wind, 0.05 + env.wind * 0.45);
     s(g.water, 0.08 + Math.min(Math.abs(boatSpeed), 7) * 0.03 + env.wave * 0.1);
     s(g.crickets, env.night * (1 - env.rain) * (1 - env.wind) * 0.025);
+    s(g.tornado, tornadoLevel * 1.4);
+    g.siren.gain.gain.setTargetAtTime(sirenLevel * 0.09, ctx.currentTime, 0.2);
+    g.tornado.f.frequency.setTargetAtTime(120 + tornadoLevel * 220 + Math.sin(ctx.currentTime * 2.3) * 40 * tornadoLevel, ctx.currentTime, 0.3);
     // Birds sing on calm, dry days
     chirpT -= dt;
     const birdy = env.day * (1 - env.rain) * (1 - env.wind * 0.8);
@@ -106,7 +157,9 @@ export function createAudio() {
   }
 
   return {
-    start, update, thunder,
+    start, update, thunder, sfx,
+    set tornado(v) { tornadoLevel = v; },
+    set siren(v) { sirenLevel = v; },
     toggle() { on = !on; if (master) master.gain.setTargetAtTime(on ? 0.8 : 0, ctx.currentTime, 0.1); return on; },
     get on() { return on; },
   };

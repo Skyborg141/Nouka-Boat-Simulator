@@ -320,6 +320,15 @@ export function createChunks(scene, { T, kit, houseKit, terrainMat }) {
 
   return {
     chunks,
+    // Moored fishing boats near z, for crash checks
+    obstacles(z) {
+      const out = [], ci = Math.floor(z / CHUNK);
+      for (let k = ci - 1; k <= ci + 1; k++) {
+        const c = chunks.get(k);
+        if (c) for (const b of c.boats) out.push({ x: b.x, z: b.z, heading: b.group.rotation.y, half: 3.7 * b.group.scale.x, radius: 1.0 * b.group.scale.x });
+      }
+      return out;
+    },
     // Build everything around z right away (while the loading screen is up)
     prime(z, radius = RANGE) {
       for (const ci of wanted(z)) {

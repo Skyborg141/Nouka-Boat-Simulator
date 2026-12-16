@@ -30,10 +30,13 @@ const SAREE = [0xc2185b, 0xe0a100, 0xd84315, 0x2e7d32, 0x6a1b9a, 0x1565c0, 0xb71
 const HAIR = 0x15110f;
 
 // ---------------------------------------------------------------- A person with joints
-export function human(r, { female = false, kid = false, hat = false, prop = null } = {}) {
+export function human(r, { female = false, kid = false, hat = false, prop = null, hostile = false, police = null } = {}) {
   const pick = (a) => a[Math.floor(r() * a.length)];
-  const skin = pick(SKIN), top = female ? pick(SAREE) : kid ? pick(SHIRT.concat(SAREE)) : pick(SHIRT);
-  const lower = female ? top : kid ? 0x3a3a48 : pick(LUNGI);
+  const skin = pick(SKIN);
+  // River dacoits dress dark, with a red cloth tied round the head
+  // Police wear navy blue; the coast guard wear white shirts
+  const top = police ? (police === "coastguard" ? 0xe8e8e4 : 0x26406e) : hostile ? pick([0x23272b, 0x2e3328, 0x3a2622]) : female ? pick(SAREE) : kid ? pick(SHIRT.concat(SAREE)) : pick(SHIRT);
+  const lower = police ? 0x1c2436 : hostile ? 0x1e1e22 : female ? top : kid ? 0x3a3a48 : pick(LUNGI);
   const root = new THREE.Group();
   const body = new THREE.Group(); root.add(body);
   body.scale.setScalar((kid ? 0.62 : 0.95) * (0.95 + r() * 0.1));
@@ -59,6 +62,8 @@ export function human(r, { female = false, kid = false, hat = false, prop = null
   ];
   if (female) up.push(part(box(0.08, 0.62, 0.2), top, { x: 0.12, y: 0.32, z: 0.04, rz: 0.5 }), part(sph(0.06), HAIR, { y: 0.78, z: -0.13 })); // sari drape, bun
   if (hat) up.push(part(cone(0.34, 0.16, 14), 0xc9a45a, { y: 0.93 }));
+  if (police) up.push(part(cyl(0.13, 0.13, 0.1, 12), police === "coastguard" ? 0x1c2436 : 0x1a2a4a, { y: 0.88 }), part(box(0.2, 0.025, 0.12), 0x111111, { y: 0.84, z: 0.12 }), part(box(0.36, 0.3, 0.05), 0x2a2a2a, { y: 0.32, z: 0.19 })); // cap and vest
+  if (hostile) up.push(part(cyl(0.125, 0.125, 0.08, 12), 0xc0281e, { y: 0.82 }), part(box(0.05, 0.22, 0.03), 0xc0281e, { y: 0.72, z: -0.13, rx: 0.3 }));
   if (prop === "pot") up.push(part(sph(0.16), 0xb07a2a, { y: 1.0, sy: 0.85 }), part(cyl(0.07, 0.08, 0.08), 0xb07a2a, { y: 1.15 }));
   if (prop === "bundle") up.push(part(box(0.5, 0.22, 0.4), 0xd8c49a, { y: 1.0 }));
   spine.add(mesh(up));
@@ -82,7 +87,17 @@ export function human(r, { female = false, kid = false, hat = false, prop = null
     hand.add(b);
   }
   if (prop === "stick") hand.add(mesh([part(cyl(0.015, 0.018, 1.5, 5), 0x6a4a2a, { y: -0.2 })]));
-  return { root, body, spine, arms, legs, kid };
+  let muzzle = null, held = null;
+  if (prop === "rifle") {
+    // Points along the arm (forward when the arm is raised to aim)
+    hand.add(mesh([part(box(0.07, 0.45, 0.11), 0x5a3a20, { y: 0.12 }), part(cyl(0.022, 0.022, 0.85, 6), 0x1a1a1c, { y: -0.48 }), part(box(0.05, 0.18, 0.08), 0x5a3a20, { y: -0.2, z: 0.02 })]));
+    muzzle = new THREE.Object3D(); muzzle.position.y = -0.92; hand.add(muzzle);
+  }
+  if (prop === "grenade") {
+    held = mesh([part(sph(0.075), 0x3a4a2a), part(cyl(0.02, 0.02, 0.06, 5), 0x888888, { y: 0.08 })]);
+    held.position.y = -0.06; hand.add(held);
+  }
+  return { root, body, spine, arms, legs, kid, muzzle, held, hand };
 }
 
 // Pose helpers (front is +z; arms swing forward with negative x rotation)
@@ -112,6 +127,11 @@ export function pose(p, k, t, ph) {
     ar = [-1.0 + (Math.sin(t * 0.35 + ph) > 0.96 ? -0.45 : 0), 0, 0]; al = [-0.95, 0, 0.3]; lr = 0.08; ll = -0.08;
   } else if (k === "carry") { // walking while holding something on the head
     const s = Math.sin(ph); lr = s * 0.45; ll = -s * 0.45; al = [0, 0, 2.75]; ar = [-s * 0.35, 0, -0.05];
+  } else if (k === "aim") { // rifle at the shoulder, both hands forward
+    ar = [-1.52, 0, 0.12]; al = [-1.4, 0, -0.42]; lr = 0.22; ll = -0.18; spine = 0.06;
+  } else if (k === "throw") { // p.throwK: 0 = ready, 0..0.8 wind back, 0.8..1 release
+    const w = p.throwK || 0, back = w < 0.8 ? w / 0.8 : 1 - (w - 0.8) / 0.2;
+    ar = [lerp(-2.4, 1.1, back), 0, -0.25]; al = [-0.9, 0, 0.3]; lr = 0.3; ll = -0.25; spine = lerp(-0.05, -0.25, back); spineYaw = lerp(0, 0.5, back);
   } else { // idle: breathing and the odd glance
     spine = Math.sin(t * 1.2 + ph) * 0.015; spineYaw = Math.sin(t * 0.3 + ph) * 0.25;
   }

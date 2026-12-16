@@ -18,6 +18,7 @@ import { createAudio } from "./audio.js";
 import { lerp } from "./noise.js";
 import { buildAnimals } from "./animals.js";
 import { buildPeople } from "./people.js";
+import { createGame } from "./game/game.js";
 
 const $ = (id) => document.getElementById(id);
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -129,16 +130,21 @@ async function init() {
     lookAt.lerp(new THREE.Vector3(boatPos.x + f.x * 6, boatPos.y + 1.5, boatPos.z + f.z * 6), snap ? 1 : 0.12);
     camera.lookAt(lookAt);
   }
-  function setCam(mode) {
+  function setCam(mode, auto = false) {
+    const was = camMode;
     camMode = mode;
     fitFov();
     controls.enabled = mode === "orbit";
+    controls.autoRotate = auto; controls.autoRotateSpeed = 0.5;
+    if (mode === "orbit" && auto) { camera.position.set(boatPos.x - 14, boatPos.y + 6, boatPos.z - 16); }
+    if (mode === "chase" && was !== "chase") placeChase(true);
     if (mode === "orbit") { controls.target.copy(boatPos).setY(boatPos.y + 1.5); controls.update(); }
     $("btn-cam").textContent = CAM_LABEL[mode];
     if (mode === "first") { fpYaw = 0; fpPitch = -0.05; }
   }
 
   // ---- Input ----
+  let game = null; // set up below, once the HUD exists
   const keys = {};
   const input = { forward: 0, back: 0, left: 0, right: 0 };
   const joy = { x: 0, y: 0 };
@@ -146,7 +152,8 @@ async function init() {
     audio.start();
     keys[e.code] = true;
     const n = Number(e.key);
-    if (n >= 1 && n <= WEATHER_KEYS.length) chooseWeather(WEATHER_KEYS[n - 1]);
+    if (n >= 1 && n <= WEATHER_KEYS.length && game?.weatherFree) chooseWeather(WEATHER_KEYS[n - 1]);
+    if (e.code === "Escape" || e.code === "KeyP") game?.pause();
     if (e.code === "KeyC") nextCam();
     if (e.code === "KeyM") toggleSound();
     if (e.code === "KeyH") $("help").classList.toggle("show");
@@ -156,6 +163,7 @@ async function init() {
   window.addEventListener("pointerdown", () => audio.start());
 
   function readInput() {
+    if (!game?.canSteer) { input.forward = input.back = input.left = input.right = 0; return; }
     input.forward = keys.KeyW || keys.ArrowUp ? 1 : Math.max(0, -joy.y);
     input.back = keys.KeyS || keys.ArrowDown ? 1 : Math.max(0, joy.y);
     input.left = keys.KeyA || keys.ArrowLeft ? 1 : Math.max(0, -joy.x);
@@ -183,7 +191,7 @@ async function init() {
     const b = document.createElement("button");
     b.dataset.w = k;
     b.innerHTML = `<span class="ic">${WEATHERS[k].icon}</span><span>${WEATHERS[k].label}</span><kbd>${i + 1}</kbd>`;
-    b.onclick = () => { audio.start(); chooseWeather(k); };
+    b.onclick = () => { audio.start(); if (game?.weatherFree) chooseWeather(k); };
     wbar.appendChild(b);
   });
   function chooseWeather(k) {
@@ -197,6 +205,21 @@ async function init() {
   $("btn-sound").onclick = toggleSound;
   $("btn-help").onclick = () => $("help").classList.toggle("show");
   setCam(camMode);
+
+  // ---- The game: menus, levels, boatyard, saves ----
+  const teleport = (z) => {
+    chunks.prime(z, 700);
+    boatPos.copy(boat.group.position).setZ(z).setX(boat.state.x);
+    water.userData.follow(boatPos);
+    flockAt.copy(boatPos);
+    lastBoat.copy(boatPos);
+    placeChase(true);
+  };
+  game = createGame({
+    scene, T, boat, atmo, audio, teleport, setCam, chunks,
+    setWeatherUI: (k) => { wbar.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.w === k)); $("w-name").textContent = WEATHERS[k].label; },
+    showWeatherBar: (on) => wbar.classList.toggle("hidden", !on),
+  });
 
   window.addEventListener("resize", () => {
     camera.aspect = window.innerWidth / window.innerHeight;
@@ -221,12 +244,21 @@ async function init() {
   atmo.update(0.016, camera, boatPos);
 
   $("loading").classList.add("done");
-  setTimeout(() => $("help").classList.remove("intro"), 9000);
+  $("help").classList.remove("intro");
+  // ?level=3 starts that level straight away, ?free=1 goes straight to free roam (handy for testing)
+  if (params.has("level")) {
+    game.start(Number(params.get("level")) || 1);
+    if (WEATHERS[params.get("weather")]) { atmo.setWeather(params.get("weather")); Object.assign(atmo.env.cur, WEATHERS[params.get("weather")]); }
+  } else if (params.has("free")) game.free();
+  else game.title();
 
   const clock = new THREE.Clock();
   let t = 0, hudT = 0;
   function frame() {
-    const dt = Math.min(clock.getDelta(), 0.05);
+    requestAnimationFrame(frame);
+    const realDt = Math.min(clock.getDelta(), 0.05);
+    if (game.mode === "quit") return; // nothing to draw after quitting
+    const dt = game.frozen ? 0 : realDt; // menus over a level pause the world
     t += dt;
     readInput();
     const env = atmo.env;
@@ -252,6 +284,8 @@ async function init() {
       controls.update();
     }
     lastBoat.copy(boatPos);
+    // Shake from explosions, bites and tornado winds
+    if (game.shake > 0.01) camera.position.add(new THREE.Vector3((Math.random() - 0.5), (Math.random() - 0.5), (Math.random() - 0.5)).multiplyScalar(game.shake * 0.5));
     // Never below the ground or the water
     const ground = Math.max(heightAt(camera.position.x, camera.position.z), WATER_Y) + 1.2;
     if (camMode !== "first" && camera.position.y < ground) camera.position.y = ground;
@@ -281,7 +315,8 @@ async function init() {
     fireflies.uniforms.uAlpha.value = env.night * (1 - env.rain) * (1 - env.wind);
     bloom.strength = lerp(0.85, 0.35, env.day) + env.flash * 0.15;
 
-    try { audio.update(dt, env, boat.state.speed, boat.state.rpm); } catch (e) { console.warn(e); } // sound must never stop the game
+    game.update(dt, t, { env, amp: waveAmp, camera });
+    try { audio.update(dt, env, boat.state.speed, boat.state.dead ? 0 : boat.state.rpm); } catch (e) { console.warn(e); } // sound must never stop the game
 
     hudT -= dt;
     if (hudT <= 0) {
@@ -295,9 +330,8 @@ async function init() {
     }
 
     composer.render(dt);
-    requestAnimationFrame(frame);
   }
-  window.__app = { atmo, boat, setCam, scene, renderer, camera, controls, people, village, chunks, water };
+  window.__app = { atmo, boat, setCam, scene, renderer, camera, controls, people, village, chunks, water, game, riverX, heightAt };
   requestAnimationFrame(frame);
 }
 

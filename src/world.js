@@ -33,7 +33,7 @@ export const cellHash = (a, b) => ihash(Math.imul(a, 73856093) ^ Math.imul(b, 19
 export const segOf = (z) => Math.floor((z + SEG / 2) / SEG);
 const segCache = new Map();
 export function segBiome(g) {
-  if (g === 0) return "home";
+  if (g === 0 || !Number.isFinite(g)) return "home";
   if (g > 0 && g <= DOWNSTREAM.length) return DOWNSTREAM[g - 1];
   if (g < 0 && -g <= UPSTREAM.length) return UPSTREAM[-g - 1];
   if (segCache.has(g)) return segCache.get(g);
@@ -352,7 +352,10 @@ export function* terrainChunkGen(ci, mat) {
     const vx = cc[0] - dd[0], vy = cc[1] - dd[1], vz = cc[2] - dd[2];
     // v × u points up
     let nx = vy * uz - vz * uy, ny = vz * ux - vx * uz, nz = vx * uy - vy * ux;
-    const l = Math.hypot(nx, ny, nz) || 1;
+    let l = Math.hypot(nx, ny, nz);
+    // Where columns bunch up into the same point there's no slope to measure: point straight up
+    // (a zero normal would turn into NaN in the shader and black out the screen through bloom)
+    if (!(l > 1e-9)) { nx = 0; ny = 1; nz = 0; l = 1; }
     if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
     const i = (j * C + c) * 3;
     nor[i] = nx / l; nor[i + 1] = ny / l; nor[i + 2] = nz / l;

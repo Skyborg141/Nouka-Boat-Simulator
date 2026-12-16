@@ -105,6 +105,8 @@ function particles(scene, T, max, color, additive = false) {
 
 // A plain nouka for the fishermen moored out on the river (hull, floor and a half canopy)
 let mooredKit = null;
+// The shared hull pieces (also used for the police and coast guard boats)
+export function sharedHull(T) { mooredBoat(T, () => 0.5); return mooredKit; }
 export function mooredBoat(T, r) {
   if (!mooredKit) {
     const hullGeo = hullGeometry(); hullGeo.userData.shared = true;
@@ -139,35 +141,35 @@ export function buildBoat(scene, T) {
   boat.add(body);
 
   const woodMat = new THREE.MeshStandardMaterial({ map: T.wood, roughness: 0.7, side: THREE.DoubleSide });
-  const hull = new THREE.Mesh(hullGeometry(), woodMat);
+  // The hull, its floor, lid and bilge water are scaled together to make longer or wider boats
+  const shell = new THREE.Group(); body.add(shell);
+  const hullMat = new THREE.MeshStandardMaterial({ map: T.wood, roughness: 0.7, side: THREE.DoubleSide });
+  const hull = new THREE.Mesh(hullGeometry(), hullMat);
   hull.castShadow = true; hull.receiveShadow = true;
-  body.add(hull);
+  shell.add(hull);
   const floor = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 5.4), woodMat);
   floor.position.y = -0.12;
   floor.receiveShadow = true;
-  body.add(floor);
+  shell.add(floor);
 
   // Invisible lid just under the gunwale: drawn after the boat and before the river,
   // it fills the depth buffer so the river can't draw over the inside of the hull.
   const lid = new THREE.Mesh(insideShape(0.5), new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }));
   lid.renderOrder = 1;
-  body.add(lid);
+  shell.add(lid);
 
   // Bilge water: rain and spray that got in. Level rises and falls; it stays level while the boat rocks.
   const bilgeNormal = T.waterNormal.clone(); bilgeNormal.wrapS = bilgeNormal.wrapT = THREE.RepeatWrapping; bilgeNormal.repeat.set(0.7, 0.7); bilgeNormal.needsUpdate = true;
   const bilgeMat = new THREE.MeshStandardMaterial({ color: 0x2e3524, roughness: 0.12, metalness: 0, envMapIntensity: 0.75, side: THREE.DoubleSide, normalMap: bilgeNormal, normalScale: new THREE.Vector2(0.35, 0.35) });
   const bilge = new THREE.Mesh(insideShape(-0.06, 0.03), bilgeMat);
   bilge.visible = false;
-  body.add(bilge);
+  shell.add(bilge);
 
-  // Chhoi: half-cylinder bamboo canopy over the middle
+  // Canopy, cabin, windscreen…: rebuilt for each kind of boat (see setSpec)
   const matTex = T.mat.clone(); matTex.repeat.set(3, 2); matTex.needsUpdate = true;
-  const canopy = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 2.8, 20, 1, true, -Math.PI / 2, Math.PI),
-    new THREE.MeshStandardMaterial({ map: matTex, side: THREE.DoubleSide, roughness: 0.9 }));
-  canopy.rotation.x = -Math.PI / 2;
-  canopy.position.set(0, 0.45, 0.1);
-  canopy.castShadow = true;
-  body.add(canopy);
+  const canopyMat = new THREE.MeshStandardMaterial({ map: matTex, side: THREE.DoubleSide, roughness: 0.9 });
+  const deco = new THREE.Group(); body.add(deco);
+  const cargo = new THREE.Group(); body.add(cargo);
 
   // Lantern hanging at the front of the canopy
   const lanternMat = new THREE.MeshStandardMaterial({ color: 0x2a1a0a, emissive: 0xffb050, emissiveIntensity: 0 });
@@ -204,6 +206,15 @@ export function buildBoat(scene, T) {
     blade.position.y = 0.13; const arm = new THREE.Group(); arm.rotation.z = (i / 3) * Math.PI * 2; arm.add(blade); blade.rotation.y = 0.5; prop.add(arm);
   }
   const propTip = new THREE.Object3D(); prop.add(propTip);
+  // Outboard motor (speedboat) instead of the long-tail
+  const outboard = new THREE.Group(); body.add(outboard); outboard.visible = false;
+  const obCase = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.55, 0.55), new THREE.MeshStandardMaterial({ color: 0x1e2226, metalness: 0.3, roughness: 0.35 }));
+  obCase.position.set(0, 0.55, -0.2); outboard.add(obCase);
+  const obLeg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.3, 0.22), dark); obLeg.position.set(0, -0.25, -0.22); outboard.add(obLeg);
+  const obProp = new THREE.Group(); obProp.position.set(0, -0.85, -0.4); outboard.add(obProp);
+  for (let i = 0; i < 3; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, 0.02), steel); b.position.y = 0.12; const a = new THREE.Group(); a.rotation.z = (i / 3) * Math.PI * 2; b.rotation.y = 0.5; a.add(b); obProp.add(a); }
+  const obExhaust = new THREE.Object3D(); obExhaust.position.set(0, 0.85, -0.35); outboard.add(obExhaust);
+  outboard.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   // Tiller handle reaching forward to the boatman
   const tiller = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.1, 6), dark);
   tiller.rotation.x = Math.PI / 2 - 0.25; tiller.position.set(0.32, 0.45, 0.62); engine.add(tiller);
@@ -214,6 +225,7 @@ export function buildBoat(scene, T) {
   const boatman = human(rng(97), { hat: true });
   boatman.root.position.set(0, 0.32 - 0.45 * 0.95, -2.15);
   body.add(boatman.root);
+  const lantern0 = lantern.position.clone(), light0 = light.position.clone();
   boatman.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
 
   // Where your eyes are in first person: standing at the bow, looking ahead
@@ -250,19 +262,122 @@ export function buildBoat(scene, T) {
 
   // ---- State ----
   const z0 = 18;
-  const st = { x: riverX(z0) - 6, z: z0, heading: 0, speed: 0, turn: 0, roll: 0, pitch: 0, y: 0, rpm: 0.25, bilge: 0, slosh: { x: 0, z: 0, vx: 0, vz: 0 }, lastPitch: 0 };
+  const st = { x: riverX(z0) - 6, z: z0, heading: 0, speed: 0, turn: 0, roll: 0, pitch: 0, y: 0, rpm: 0.25, bilge: 0, slosh: { x: 0, z: 0, vx: 0, vz: 0 }, lastPitch: 0,
+    hull: 100, maxHull: 100, dead: false, sink: 0, ext: { x: 0, z: 0 }, spin: 0, hitT: 0 };
+  // The boat you're sailing: its numbers and its look (see game/data.js)
+  let spec = { speed: 8.5, accel: 1, handling: 1, hull: 100, armor: 0, look: {} };
+  let len = 1, beam = 1;
+
+  function setSpec(s) {
+    spec = s;
+    const look = s.look || {};
+    len = look.len || 1; beam = look.beam || 1;
+    shell.scale.set(beam, 1, len);
+    // Paint or plain wood
+    if (look.gloss) { hullMat.map = null; hullMat.color.set(look.paint); hullMat.roughness = 0.28; }
+    else { hullMat.map = T.wood; hullMat.color.set(look.paint || 0xffffff); hullMat.roughness = 0.7; }
+    hullMat.needsUpdate = true;
+    // Everything placed along the boat moves with its length
+    mount.position.z = -3.05 * len; pivot.position.z = -3.1 * len;
+    seat.position.z = -2.15 * len; boatman.root.position.z = -2.15 * len; seat.scale.x = beam;
+    eye.position.z = 2.7 * len; eye.position.y = 2.1 + (look.cabin ? 0.6 : 0);
+    lantern.position.copy(lantern0).setZ(lantern0.z * len); light.position.copy(light0).setZ(light0.z * len);
+    const ob = !!look.outboard;
+    pivot.visible = mount.visible = !ob; outboard.visible = ob;
+    outboard.position.set(0, 0.35, -3.75 * len);
+    // Rebuild the canopy / cabin / windscreen
+    deco.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+    deco.clear();
+    const add = (geo, mat, x, y, z, rx = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.x = rx; m.castShadow = true; m.receiveShadow = true; deco.add(m); return m; };
+    const canopy = { chhoi: [0.95, 2.8, 0.45, 0.1], low: [0.78, 2.0, 0.35, 0.2], long: [1.05, 4.4, 0.5, 0.15] }[look.canopy];
+    if (canopy) {
+      const [r, l, y, z] = canopy;
+      const g = new THREE.CylinderGeometry(r * beam, r * beam, l * len, 20, 1, true, -Math.PI / 2, Math.PI);
+      add(g, canopyMat, 0, y, z * len, -Math.PI / 2);
+      lantern.position.z = (z + l / 2 + 0.05) * len;
+    }
+    if (look.cabin) {
+      const paint = new THREE.MeshStandardMaterial({ color: 0xf0ede4, roughness: 0.6 });
+      const glass = new THREE.MeshStandardMaterial({ color: 0x1a2a33, roughness: 0.15, metalness: 0.4, emissive: 0xffc070, emissiveIntensity: 0 });
+      add(new THREE.BoxGeometry(1.7 * beam, 1.5, 2.0), paint, 0, 1.05, -0.9 * len);
+      add(new THREE.BoxGeometry(1.9 * beam, 0.1, 2.3), new THREE.MeshStandardMaterial({ color: look.paint || 0x2f6b55, roughness: 0.6 }), 0, 1.85, -0.9 * len);
+      for (const x of [-1, 1]) add(new THREE.BoxGeometry(0.04, 0.45, 1.5), glass, x * 0.86 * beam, 1.35, -0.9 * len);
+      add(new THREE.BoxGeometry(1.4 * beam, 0.45, 0.04), glass, 0, 1.35, -0.9 * len + 1.01).userData.glass = glass;
+      add(new THREE.CylinderGeometry(0.04, 0.05, 2.6), dark, 0, 3.1, -0.9 * len);
+      // Steel plates along the sides
+      for (const x of [-1, 1]) add(new THREE.BoxGeometry(0.05, 0.35, 3.3 * len), steel, x * 1.06 * beam, 0.4, -0.1 * len);
+      lantern.position.set(0, 2.05, -0.9 * len + 1.15);
+    }
+    if (look.screen) {
+      add(new THREE.BoxGeometry(1.5 * beam, 0.5, 0.05), new THREE.MeshStandardMaterial({ color: 0x9fc0d0, transparent: true, opacity: 0.4, roughness: 0.05, metalness: 0.2 }), 0, 0.95, 0.6 * len, -0.45);
+      add(new THREE.BoxGeometry(1.2 * beam, 0.08, 1.6), new THREE.MeshStandardMaterial({ color: 0x8a1f1f, roughness: 0.6 }), 0, 0.35, -0.6 * len); // padded seat
+      for (const x of [-1, 1]) add(new THREE.BoxGeometry(0.05, 0.07, 3.4 * len), new THREE.MeshStandardMaterial({ color: look.stripe || 0xd23a2a, roughness: 0.4 }), x * 1.15 * beam, 0.5, -0.2 * len);
+      lantern.position.set(0, 1.25, 0.62 * len);
+    }
+    if (look.bands) for (const x of [-1, 1]) for (const [c, y] of [[look.bands[0], 0.46], [look.bands[1], 0.36]]) add(new THREE.BoxGeometry(0.04, 0.07, 3.6 * len), new THREE.MeshStandardMaterial({ color: c, roughness: 0.5 }), x * 1.15 * beam, y, -0.15 * len);
+    setCargo(cargoKind, cargoCount);
+  }
+
+  // Cargo stacked on the front deck (just for looks)
+  let cargoKind = null, cargoCount = 0;
+  const cargoGeo = {
+    sack: new THREE.SphereGeometry(0.28, 10, 8).scale(1, 0.62, 1.3),
+    bale: new THREE.BoxGeometry(0.5, 0.36, 0.62),
+    crate: new THREE.BoxGeometry(0.52, 0.4, 0.52),
+    pot: new THREE.SphereGeometry(0.25, 12, 10).scale(1, 0.9, 1),
+    brick: new THREE.BoxGeometry(0.46, 0.2, 0.32),
+    barrel: new THREE.CylinderGeometry(0.22, 0.22, 0.55, 14),
+  };
+  function setCargo(kind, count = 6, color = 0xd8c79a) {
+    cargoKind = kind; cargoCount = count;
+    cargo.clear();
+    if (!kind) return;
+    const mat = new THREE.MeshStandardMaterial({ color, map: kind === "crate" || kind === "barrel" ? T.wood : kind === "bale" ? T.straw : kind === "sack" ? T.mat : null, roughness: kind === "brick" || kind === "sack" ? 0.45 : 0.85 });
+    const spots = kind === "brick"
+      ? [[-0.25, 0, 1.6], [0.25, 0, 1.6], [-0.25, 0, 2.0], [0.25, 0, 2.0], [-0.25, 0.2, 1.6], [0.25, 0.2, 1.6], [-0.25, 0.2, 2.0], [0.25, 0.2, 2.0], [0, 0.4, 1.8], [-0.3, 0, -1.55], [0.3, 0, -1.55]]
+      : [[-0.28, 0, 1.6], [0.28, 0, 1.6], [-0.26, 0, 2.15], [0.26, 0, 2.15], [0, 0.34, 1.75], [0, 0.32, 2.2], [-0.3, 0, -1.55], [0.3, 0, -1.55]];
+    for (let i = 0; i < Math.min(kind === "brick" ? count + 3 : count, spots.length); i++) {
+      const [x, y, z] = spots[i];
+      const m = new THREE.Mesh(cargoGeo[kind], mat);
+      m.position.set(x * beam, 0.12 + y, z * len + (z > 0 && len > 1.2 ? 0.6 : 0));
+      m.rotation.y = (i * 1.7) % 0.6 - 0.3;
+      m.castShadow = true;
+      cargo.add(m);
+    }
+  }
+
+  // Take damage (armour soaks some of it); returns how much got through
+  function damage(amount) {
+    if (st.dead) return 0;
+    const dmg = amount * (1 - (spec.armor || 0));
+    st.hull = Math.max(0, st.hull - dmg);
+    st.hitT = 1;
+    st.roll += (Math.random() - 0.5) * Math.min(0.3, dmg * 0.012);
+    st.bilge = Math.min(0.22, st.bilge + dmg * 0.0012);
+    if (st.hull <= 0) { st.dead = true; st.sink = 0; }
+    return dmg;
+  }
+  // Something shoves the boat (explosions, tornado winds)
+  function push(vx, vz, spin = 0) { st.ext.x += vx; st.ext.z += vz; st.spin += spin; }
+  function reset(x, z, heading = 0) {
+    Object.assign(st, { x, z, heading, speed: 0, turn: 0, roll: 0, pitch: 0, rpm: 0.25, bilge: 0, hull: spec.hull, maxHull: spec.hull, dead: false, sink: 0, spin: 0, hitT: 0 });
+    st.ext.x = st.ext.z = 0; st.y = 0;
+    wage.fill(99);
+    for (const p of [spray, smoke]) { p.life.fill(-1); p.alpha.fill(0); p.commit(); }
+  }
   const fwd = new THREE.Vector3();
   const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
   let sprayT = 0, smokeT = 0;
 
   function update(dt, t, input, env) {
     // Throttle / reverse / steer (the long-tail swings to steer)
-    const throttle = input.forward - input.back * 0.4;
-    const target = input.forward * 8.5 - input.back * 3;
-    st.speed += (target - st.speed) * Math.min(1, dt * (input.forward || input.back ? 0.55 : 0.3));
-    const turnTarget = (input.left - input.right) * (0.35 + Math.min(Math.abs(st.speed), 6) * 0.09) * Math.sign(st.speed || 1);
+    if (st.dead) input = { forward: 0, back: 0, left: 0, right: 0 };
+    const throttle = st.dead ? -0.2 : input.forward - input.back * 0.4;
+    const target = input.forward * spec.speed - input.back * spec.speed * 0.35;
+    st.speed += (target - st.speed) * Math.min(1, dt * (input.forward || input.back ? 0.55 * spec.accel : 0.3));
+    const turnTarget = (input.left - input.right) * (0.35 + Math.min(Math.abs(st.speed), 6) * 0.09) * spec.handling * Math.sign(st.speed || 1);
     st.turn += (turnTarget - st.turn) * Math.min(1, dt * 3);
-    st.heading += st.turn * dt;
+    st.heading += (st.turn + st.spin) * dt;
     st.rpm += (0.22 + Math.abs(throttle) * 0.78 - st.rpm) * Math.min(1, dt * 2);
 
     fwd.set(Math.sin(st.heading), 0, Math.cos(st.heading));
@@ -270,16 +385,31 @@ export function buildBoat(scene, T) {
     const current = 0.35 + env.wind * 0.5;
     st.x += (fwd.x * st.speed + dir.x * current + wind.uWindDir.value.x * env.wind * 0.6) * dt;
     st.z += (fwd.z * st.speed + dir.z * current + wind.uWindDir.value.y * env.wind * 0.6) * dt;
+    // Shoves from explosions and tornado winds fade away
+    st.x += st.ext.x * dt; st.z += st.ext.z * dt;
+    const fade = Math.exp(-dt * 1.4);
+    st.ext.x *= fade; st.ext.z *= fade; st.spin *= Math.exp(-dt * 2);
+    st.hitT = Math.max(0, st.hitT - dt * 2);
 
     // Stay in water deep enough to float: feel the river bed ahead and around, and slide off banks and sandbars
     const DRAFT = -0.45;
     const probe = (ax, az) => heightAt(st.x + ax, st.z + az);
-    const hC0 = probe(0, 0), hBow = probe(fwd.x * 3.6, fwd.z * 3.6), hStern = probe(-fwd.x * 3.4, -fwd.z * 3.4);
+    const hC0 = probe(0, 0), hBow = probe(fwd.x * 3.6 * len, fwd.z * 3.6 * len), hStern = probe(-fwd.x * 3.4 * len, -fwd.z * 3.4 * len);
     const worst = Math.max(hC0, hBow, hStern);
+    st.crashCD = Math.max(0, (st.crashCD || 0) - dt);
     if (worst > DRAFT) {
       // Push down the slope of the bed (toward deeper water)
       const e = 1.5;
       const gx = probe(e, 0) - probe(-e, 0), gz = probe(0, e) - probe(0, -e), gl = Math.hypot(gx, gz) || 1;
+      // Ramming the bank or a sandbar: how fast were we going uphill? Hard hits bounce back and hurt.
+      const closing = ((fwd.x * st.speed + st.ext.x) * gx + (fwd.z * st.speed + st.ext.z) * gz) / gl;
+      if (closing > 1.6 && st.crashCD <= 0 && !st.dead) {
+        st.crash = Math.max(st.crash || 0, closing);
+        st.crashCD = 0.7;
+        st.speed *= -0.3;
+        st.ext.x -= (gx / gl) * closing * 0.45; st.ext.z -= (gz / gl) * closing * 0.45;
+        st.roll += (Math.random() - 0.5) * 0.25; st.pitch -= 0.08;
+      }
       const push = Math.min(3, (worst - DRAFT) * 4) * dt * 4;
       st.x -= (gx / gl) * push; st.z -= (gz / gl) * push;
       if (hBow > DRAFT && st.speed > 0) st.speed *= 1 - Math.min(1, dt * 3);
@@ -297,13 +427,23 @@ export function buildBoat(scene, T) {
     st.roll += (roll + Math.sin(t * 1.3) * 0.015 * (0.3 + A) - st.roll) * Math.min(1, dt * 3);
     const pitchRate = (st.pitch - st.lastPitch) / Math.max(dt, 1e-4); st.lastPitch = st.pitch;
 
-    boat.position.set(st.x, st.y, st.z);
+    // Sinking: the hull fills, the bow rises and she goes down
+    let sinkY = 0;
+    if (st.dead) {
+      st.sink += dt;
+      sinkY = -Math.min(3.5, st.sink * st.sink * 0.22);
+      st.pitch += (-0.45 - st.pitch) * Math.min(1, dt * 0.6);
+      st.bilge = Math.min(0.22, st.bilge + dt * 0.05);
+    }
+    boat.position.set(st.x, st.y + sinkY, st.z);
     boat.rotation.y = st.heading;
     body.rotation.set(st.pitch, 0, st.roll);
 
     // Engine: shake, swing the tail to steer, spin the propeller
     engine.position.set(Math.sin(t * 61) * 0.006 * st.rpm, Math.sin(t * 47) * 0.008 * st.rpm, 0);
     pivot.rotation.y = -st.turn * 0.9;
+    outboard.rotation.y = -st.turn * 0.6;
+    obProp.rotation.z += dt * (10 + st.rpm * 90);
     prop.rotation.z += dt * (8 + st.rpm * 60) * Math.sign(st.speed || 1);
     flywheel.rotation.x += dt * (6 + st.rpm * 40);
     // Boatman: seated, right hand back on the tiller, leaning into turns
@@ -316,8 +456,11 @@ export function buildBoat(scene, T) {
     body.updateMatrixWorld(true);
 
     // ---- Exhaust smoke: more and darker puffs with throttle ----
-    smokeT += dt * (2 + st.rpm * 10);
-    exhaustTip.getWorldPosition(tmp);
+    // A badly damaged boat trails thick black smoke
+    const hurt = st.dead ? 1 : Math.max(0, 1 - st.hull / (st.maxHull * 0.4));
+    smokeT += dt * (2 + st.rpm * 10 + hurt * 14) * (st.sink > 3 ? 0 : 1);
+    (outboard.visible ? obExhaust : exhaustTip).getWorldPosition(tmp);
+    if (hurt > 0 && Math.random() < 0.5) tmp.set(st.x + (Math.random() - 0.5), st.y + 0.6, st.z + (Math.random() - 0.5));
     while (smokeT > 1) {
       smokeT -= 1;
       smoke.spawn(tmp.x, tmp.y, tmp.z, (Math.random() - 0.5) * 0.3 + wind.uWindDir.value.x * (0.5 + env.wind * 3), 0.8 + Math.random() * 0.4, (Math.random() - 0.5) * 0.3 + wind.uWindDir.value.y * (0.5 + env.wind * 3), 2.5, 0.12);
@@ -330,10 +473,10 @@ export function buildBoat(scene, T) {
       for (let a = 0; a < 3; a++) smoke.pos[i * 3 + a] += smoke.vel[i * 3 + a] * dt;
       smoke.vel[i * 3 + 1] *= 1 - dt * 0.6;
       smoke.size[i] = 0.12 + k * 0.9;
-      smoke.alpha[i] = (1 - k) * (0.25 + st.rpm * 0.3) * (1 - env.rain * 0.5);
+      smoke.alpha[i] = (1 - k) * (0.25 + st.rpm * 0.3 + hurt * 0.4) * (1 - env.rain * 0.5);
     }
     smoke.commit();
-    smoke.mat.uniforms.uLight.value = env.light;
+    smoke.mat.uniforms.uLight.value = env.light * (1 - hurt * 0.6);
 
     // ---- Spray off the bow: from speed into waves, and big bursts when the bow slams down ----
     const rough = A * (0.08 + Math.min(Math.abs(st.speed), 9) / 9);
@@ -343,7 +486,7 @@ export function buildBoat(scene, T) {
     while (sprayT > 1) {
       sprayT -= 1;
       const side = Math.random() < 0.5 ? -1 : 1;
-      tmp2.set(side * 0.55, 0.1, 3.0 + Math.random() * 0.6).applyMatrix4(body.matrixWorld);
+      tmp2.set(side * 0.55 * beam, 0.1, (3.0 + Math.random() * 0.6) * len).applyMatrix4(body.matrixWorld);
       const out = 1.2 + Math.random() * 2.2, up = 1.6 + Math.random() * 2.8 * (0.4 + A);
       const sx = fwd.z * side * out * -1 + fwd.x * st.speed * 0.5, sz = -fwd.x * side * out * -1 + fwd.z * st.speed * 0.5;
       spray.spawn(tmp2.x, tmp2.y, tmp2.z, sx, up, sz, 1.4, 0.05 + Math.random() * 0.08);
@@ -383,8 +526,8 @@ export function buildBoat(scene, T) {
     spawnT += dt * (Math.min(Math.abs(st.speed), 9) * 2.2 + st.rpm * 3);
     while (spawnT > 1) {
       spawnT -= 1;
-      for (const side of [-1, 1]) addFoam(st.x - fwd.x * 3.6 + fwd.z * side * 0.5, hC + 0.06, st.z - fwd.z * 3.6 - fwd.x * side * 0.5);
-      propTip.getWorldPosition(tmp);
+      for (const side of [-1, 1]) addFoam(st.x - fwd.x * 3.6 * len + fwd.z * side * 0.5 * beam, hC + 0.06, st.z - fwd.z * 3.6 * len - fwd.x * side * 0.5 * beam);
+      (outboard.visible ? obProp : propTip).getWorldPosition(tmp);
       addFoam(tmp.x + (Math.random() - 0.5) * 0.3, hC + 0.06, tmp.z + (Math.random() - 0.5) * 0.3);
     }
     for (let i = 0; i < MAX; i++) {
@@ -397,5 +540,10 @@ export function buildBoat(scene, T) {
     wmat.uniforms.uLight.value = env.light;
   }
 
-  return { group: boat, body, eye, state: st, update, forward: fwd };
+  setSpec({ ...spec, look: { canopy: "chhoi" } });
+
+  return {
+    group: boat, body, eye, state: st, update, forward: fwd, setSpec, setCargo, damage, push, reset,
+    get size() { return { half: 3.7 * len, radius: 1.0 * beam }; },
+  };
 }

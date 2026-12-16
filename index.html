@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
   <title>Nouka: Boat Simulator</title>
-  <meta name="claude:search" content="Nouka: Boat Simulator is a 3D browser game where you steer a wooden boat along a winding river through green Bengal countryside with paddy fields, palm trees and a small village. You switch the weather between sunny, cloudy, fog, monsoon rain with lightning and a windy storm, while day and night pass on their own. Similar to a relaxing weather sandbox or boat simulator." />
-  <meta name="description" content="Steer a wooden boat down a Bengal river while you change the weather. Day and night pass on their own." />
+  <meta name="claude:search" content="Nouka: Boat Simulator is a 3D browser game where you play a smuggler running contraband down an endless river in Bengal in a wooden engine boat, outrunning police and coast guard boats with sirens, dodging rival gangs with grenades, crocodiles and tornadoes in storms. Crashing into banks or boats damages your hull. Earn coins, buy and upgrade boats, save your progress, or cruise in free roam and change the weather." />
+  <meta name="description" content="Run contraband down an endless Bengal river. Outrun police and coast guard boats, dodge rival gangs, crocodiles and tornadoes." />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛶</text></svg>" />
   <style>
     :root { --glass: rgba(12, 16, 20, 0.55); --line: rgba(255, 255, 255, 0.14); --text: #f2f5f7; --muted: rgba(242, 245, 247, 0.65); --accent: #f4c84a; }
@@ -61,6 +61,72 @@
       #tools { flex-direction: column; } #tools button { padding: 7px 9px; font-size: 12px; }
       #help { width: calc(100% - 32px); top: auto; bottom: 236px; }
     }
+
+    /* ---- Game: menus, HUD, markers ---- */
+    #weather.hidden { display: none; }
+    #menu { position: fixed; inset: 0; z-index: 12; display: none; place-items: center; padding: 18px; background: radial-gradient(ellipse at 50% 40%, rgba(5,10,14,0.15), rgba(5,10,14,0.6)); }
+    #menu.show { display: grid; }
+    #menu .panel { width: min(440px, 100%); max-height: calc(100vh - 36px); overflow: auto; padding: 26px 26px 22px; text-align: center; background: rgba(12, 16, 20, 0.72); }
+    #menu .panel.wide { width: min(1060px, 100%); text-align: left; }
+    #menu .panel.title { padding-top: 22px; }
+    #menu h1 { margin: 2px 0 6px; font-size: clamp(26px, 4vw, 36px); letter-spacing: -0.02em; }
+    #menu h2 { margin: 2px 0 8px; font-size: 24px; letter-spacing: -0.01em; }
+    #menu .logo { font-size: 44px; line-height: 1; }
+    #menu .eyebrow { font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--accent); font-weight: 700; }
+    #menu .sub { color: var(--muted); margin: 4px 0 14px; line-height: 1.5; font-size: 14.5px; }
+    #menu .stack { display: grid; gap: 8px; margin-top: 8px; }
+    #menu .row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 16px; }
+    #menu .wide .row { justify-content: flex-start; }
+    .mbtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 12px 18px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255,255,255,0.07); color: var(--text); font-weight: 650; font-size: 15px; transition: background .15s, transform .1s; cursor: pointer; }
+    .mbtn:hover { background: rgba(255,255,255,0.14); } .mbtn:active { transform: scale(0.98); }
+    .mbtn.primary { background: var(--accent); color: #17140a; border-color: transparent; } .mbtn.primary:hover { background: #ffd866; }
+    .mbtn.ghost { background: transparent; color: var(--muted); }
+    .mbtn.small { padding: 7px 12px; font-size: 13px; border-radius: 9px; } .mbtn.tiny { padding: 4px 8px; font-size: 12px; border-radius: 7px; }
+    .mbtn.off { opacity: 0.45; }
+    #menu .facts { display: grid; gap: 8px; text-align: left; margin: 6px 0 4px; }
+    #menu .facts div { display: grid; grid-template-columns: 92px 1fr; gap: 10px; font-size: 14px; padding: 8px 10px; background: rgba(255,255,255,0.05); border-radius: 10px; }
+    #menu .facts b { color: var(--muted); font-weight: 600; }
+    #menu .bill { display: grid; gap: 6px; text-align: left; margin: 8px 0; }
+    #menu .bill div { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; padding: 6px 2px; border-bottom: 1px solid var(--line); }
+    #menu .bill .tot { font-size: 16px; border: 0; color: var(--accent); }
+    .coins { font-weight: 700; color: var(--accent); font-size: 17px; }
+    .yardhead { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
+    .boats { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+    .boat { padding: 14px; border-radius: 14px; background: rgba(255,255,255,0.05); border: 1px solid var(--line); }
+    .boat.sel { border-color: var(--accent); background: rgba(244,200,74,0.08); }
+    .boat .bh { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .boat h3 { margin: 0; font-size: 17px; } .boat p { margin: 6px 0 10px; color: var(--muted); font-size: 13px; line-height: 1.4; min-height: 36px; }
+    .badge { font-size: 12px; font-weight: 700; color: #17140a; background: var(--accent); padding: 4px 9px; border-radius: 99px; }
+    .stat { display: grid; grid-template-columns: 74px 1fr 52px; align-items: center; gap: 8px; font-size: 12.5px; margin: 4px 0; }
+    .stat span { color: var(--muted); } .stat b { text-align: right; font-variant-numeric: tabular-nums; }
+    .stat i { height: 6px; background: rgba(255,255,255,0.1); border-radius: 4px; overflow: hidden; } .stat em { display: block; height: 100%; background: linear-gradient(90deg, #6fc3a0, var(--accent)); }
+    .upg { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: grid; gap: 6px; }
+    .upg div { display: grid; grid-template-columns: 74px 1fr auto; align-items: center; gap: 8px; font-size: 13px; }
+    .upg i { display: flex; gap: 4px; } .upg em { width: 18px; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.15); } .upg em.on { background: var(--accent); }
+    .upg b { font-size: 12px; color: var(--accent); }
+    .slots { display: grid; gap: 8px; text-align: left; }
+    .slot { display: grid; grid-template-columns: 30px 1fr auto auto; align-items: center; gap: 10px; padding: 10px 12px; background: rgba(255,255,255,0.05); border-radius: 12px; font-size: 14px; }
+    .slot .sn { font-weight: 800; color: var(--accent); font-size: 18px; text-align: center; }
+    .slot small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; } .slot .empty { color: var(--muted); }
+
+    #game-hud { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 5; width: min(440px, calc(100% - 520px)); min-width: 300px; padding: 10px 14px; display: none; }
+    #game-hud.show { display: block; }
+    #game-hud .gh-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-weight: 700; font-size: 14px; }
+    #gh-coins { color: var(--accent); }
+    #game-hud .hull { position: relative; height: 16px; margin: 7px 0 6px; background: rgba(255,255,255,0.1); border-radius: 8px; overflow: hidden; }
+    #gh-hull { height: 100%; background: linear-gradient(90deg, #3fb37f, #7fd39a); transition: width .2s; } #gh-hull.mid { background: linear-gradient(90deg, #d9a52a, #f4c84a); } #gh-hull.low { background: linear-gradient(90deg, #c0392b, #e8604a); }
+    #gh-hulltxt { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; font-weight: 700; text-shadow: 0 1px 2px rgba(0,0,0,0.6); }
+    #gh-goal { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    #gh-warn { margin-top: 6px; font-size: 14px; font-weight: 700; display: none; }
+    #gh-warn.show { display: block; } #gh-warn.danger { color: #ff8a70; animation: blink .5s steps(2) infinite; }
+    @keyframes blink { 50% { opacity: 0.55; } }
+    #dock-marker { position: fixed; left: 0; top: 0; z-index: 4; padding: 5px 10px; border-radius: 99px; background: rgba(244,200,74,0.92); color: #17140a; font-weight: 750; font-size: 13px; white-space: nowrap; pointer-events: none; display: none; }
+    #dock-marker.show { display: block; }
+    #hurt { position: fixed; inset: 0; z-index: 3; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(200, 20, 10, 0.75)); }
+    #toast { position: fixed; left: 50%; bottom: 92px; transform: translate(-50%, 10px); z-index: 14; padding: 10px 16px; border-radius: 12px; background: rgba(12,16,20,0.85); border: 1px solid var(--line); font-weight: 650; opacity: 0; transition: opacity .25s, transform .25s; pointer-events: none; }
+    #toast.show { opacity: 1; transform: translate(-50%, 0); }
+    @media (max-width: 900px) { #game-hud { top: auto; bottom: 10px; width: calc(100% - 170px); left: auto; right: 10px; transform: none; min-width: 0; } }
+    @media (max-width: 720px) { #game-hud { bottom: 10px; } .boats { grid-template-columns: 1fr; } #menu .panel { padding: 20px 16px 16px; } .mbtn { padding: 11px 14px; } }
   </style>
 </head>
 <body>
@@ -85,18 +151,31 @@
     <button id="btn-cam" class="glass" title="Camera (C)">🚣 Chase</button>
     <button id="btn-sound" class="glass" title="Sound (M)">🔊 Sound</button>
     <button id="btn-help" class="glass">❔</button>
+    <button id="btn-pause" class="glass" title="Menu (Esc)">⏸</button>
   </div>
+
+  <div id="game-hud" class="glass">
+    <div class="gh-top"><span id="gh-level"></span><span id="gh-coins"></span></div>
+    <div class="hull"><div id="gh-hull"></div><div id="gh-hulltxt"></div></div>
+    <div id="gh-goal"></div>
+    <div id="gh-warn"></div>
+  </div>
+  <div id="dock-marker"></div>
+  <div id="hurt"></div>
+  <div id="toast"></div>
+  <div id="menu"><div id="menu-panel" class="panel glass"></div></div>
 
   <div id="help" class="glass intro">
     <h3>How to play</h3>
     <div class="k keys-only">
       <span><kbd>W</kbd> <kbd>S</kbd></span><span>Throttle / reverse</span>
       <span><kbd>A</kbd> <kbd>D</kbd></span><span>Steer left / right</span>
-      <span><kbd>1</kbd>–<kbd>5</kbd></span><span>Change the weather</span>
+      <span><kbd>1</kbd>–<kbd>5</kbd></span><span>Change the weather (free roam)</span>
+      <span><kbd>Esc</kbd> / <kbd>P</kbd></span><span>Pause menu: save, load, quit</span>
       <span><kbd>C</kbd></span><span>Chase · first person · orbit</span>
       <span><kbd>M</kbd> · <kbd>H</kbd></span><span>Sound · this help</span>
     </div>
-    <p>In first person or orbit, drag to look around (orbit: scroll to zoom; first person: double-click to look ahead). On a phone, use the joystick. Time passes by itself, sometimes faster, sometimes slower. The river never ends: keep going to find other villages, paddy, bamboo forest, sandbars and the open mohona.</p>
+    <p>In first person or orbit, drag to look around (orbit: scroll to zoom; first person: double-click to look ahead). On a phone, use the joystick. On a delivery, a red line means a police marksman is aiming (change course when it flashes), a red ring is where a grenade will land, and a crocodile lifts its head before it charges. Stop inside the golden ring at the ghat to unload.</p>
   </div>
 
   <div id="weather" class="glass"></div>
