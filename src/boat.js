@@ -9,6 +9,7 @@ import { waveHeight } from "./water.js";
 import { wind } from "./nature.js";
 import { human, pose } from "./people.js";
 import { rng } from "./noise.js";
+import { makeWake } from "./wake.js";
 
 const L = 7.6, BEAM = 1.15;
 // Hull shape at a point along its length (t: 0 stern → 1 bow)
@@ -235,27 +236,8 @@ export function buildBoat(scene, T) {
 
   scene.add(boat);
 
-  // ---- Wake: foam puffs left behind the stern and the propeller ----
-  const MAX = 420;
-  const wpos = new Float32Array(MAX * 3), wage = new Float32Array(MAX).fill(99);
-  const wg = new THREE.BufferGeometry();
-  wg.setAttribute("position", new THREE.BufferAttribute(wpos, 3));
-  wg.setAttribute("aAge", new THREE.BufferAttribute(wage, 1));
-  const wmat = new THREE.ShaderMaterial({
-    uniforms: { uMap: { value: T.dot }, uLight: { value: 1 } },
-    transparent: true, depthWrite: false,
-    vertexShader: `attribute float aAge; varying float vA;
-      void main() { vA = aAge; vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = (0.45 + aAge * 0.9) * 150.0 / -mv.z; gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform sampler2D uMap; uniform float uLight; varying float vA;
-      void main() { float a = texture2D(uMap, gl_PointCoord).a * clamp(1.0 - vA / 4.0, 0.0, 1.0) * 0.3;
-        gl_FragColor = vec4(vec3(0.9, 0.95, 0.95) * uLight, a); }`,
-  });
-  const wake = new THREE.Points(wg, wmat);
-  wake.frustumCulled = false;
-  scene.add(wake);
-  let wi = 0, spawnT = 0;
-  const addFoam = (x, y, z) => { wpos[wi * 3] = x; wpos[wi * 3 + 1] = y; wpos[wi * 3 + 2] = z; wage[wi] = 0; wi = (wi + 1) % MAX; };
+  // ---- Wake: a foam ribbon spreading behind the stern ----
+  const wake = makeWake(scene, T);
 
   const spray = particles(scene, T, 500, 0xdfe8ea);
   const smoke = particles(scene, T, 160, 0x55585c);
@@ -362,7 +344,7 @@ export function buildBoat(scene, T) {
   function reset(x, z, heading = 0) {
     Object.assign(st, { x, z, heading, speed: 0, turn: 0, roll: 0, pitch: 0, rpm: 0.25, bilge: 0, hull: spec.hull, maxHull: spec.hull, dead: false, sink: 0, spin: 0, hitT: 0 });
     st.ext.x = st.ext.z = 0; st.y = 0;
-    wage.fill(99);
+    wake.clear();
     for (const p of [spray, smoke]) { p.life.fill(-1); p.alpha.fill(0); p.commit(); }
   }
   const fwd = new THREE.Vector3();
@@ -522,22 +504,8 @@ export function buildBoat(scene, T) {
       bilgeNormal.offset.set(Math.sin(t * 0.3) * 0.05 + sl.z * 0.3, t * 0.04 + sl.x * 0.3);
     }
 
-    // ---- Wake from the stern, and churned water behind the propeller ----
-    spawnT += dt * (Math.min(Math.abs(st.speed), 9) * 2.2 + st.rpm * 3);
-    while (spawnT > 1) {
-      spawnT -= 1;
-      for (const side of [-1, 1]) addFoam(st.x - fwd.x * 3.6 * len + fwd.z * side * 0.5 * beam, hC + 0.06, st.z - fwd.z * 3.6 * len - fwd.x * side * 0.5 * beam);
-      (outboard.visible ? obProp : propTip).getWorldPosition(tmp);
-      addFoam(tmp.x + (Math.random() - 0.5) * 0.3, hC + 0.06, tmp.z + (Math.random() - 0.5) * 0.3);
-    }
-    for (let i = 0; i < MAX; i++) {
-      if (wage[i] > 5) continue;
-      wage[i] += dt;
-      wpos[i * 3 + 1] = waveHeight(wpos[i * 3], wpos[i * 3 + 2], t, A) + 0.06;
-    }
-    wg.attributes.position.needsUpdate = true;
-    wg.attributes.aAge.needsUpdate = true;
-    wmat.uniforms.uLight.value = env.light;
+    // ---- Wake ----
+    wake.update(dt, t, { x: st.x, z: st.z, fx: fwd.x, fz: fwd.z, speed: st.sink > 2 ? 0 : st.speed, half: 3.6 * len, beam: 1.1 * beam }, A, env.light);
   }
 
   setSpec({ ...spec, look: { canopy: "chhoi" } });

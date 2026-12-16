@@ -10,7 +10,9 @@ const $ = (id) => document.getElementById(id);
 const fmt = (n) => Math.round(n).toLocaleString("en-US");
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-export function createGame({ scene, T, boat, atmo, audio, teleport, setWeatherUI, showWeatherBar, setCam, chunks }) {
+export function createGame({ scene, T, boat, atmo, audio, teleport, setWeatherUI, showWeatherBar, setCam, chunks, graphics }) {
+  const GFX_LABEL = { low: "Low", medium: "Medium", high: "High" };
+  const gfxBtn = () => btn("gfx", `🎨 Graphics: ${GFX_LABEL[graphics.get()]}`, "ghost");
   const hazards = createHazards(scene, { T, audio });
   let profile = readSlot("auto");
   let mode = "title";           // title · brief · play · free · pause · result · sunk · quit
@@ -49,6 +51,7 @@ export function createGame({ scene, T, boat, atmo, audio, teleport, setWeatherUI
         ${btn("yard", "⚓ Boatyard")}
         ${btn("load", "📂 Load game")}
         ${has ? btn("save", "💾 Save game") : ""}
+        ${gfxBtn()}
         ${btn("quit", "⏻ Quit game", "ghost")}
       </div>`, "title");
   }
@@ -172,6 +175,7 @@ export function createGame({ scene, T, boat, atmo, audio, teleport, setWeatherUI
         ${btn("load", "📂 Load game")}
         ${pauseFrom === "play" ? btn("retry", "↻ Restart level") : ""}
         ${btn("title", "☰ Main menu")}
+        ${gfxBtn()}
         ${btn("quit", "⏻ Quit game", "ghost")}
       </div>`);
   }
@@ -289,6 +293,12 @@ export function createGame({ scene, T, boat, atmo, audio, teleport, setWeatherUI
       case "resume": resume(); break;
       case "title": title(); break;
       case "quit": quit(); break;
+      case "gfx": {
+        const order = ["low", "medium", "high"], next = order[(order.indexOf(graphics.get()) + 1) % 3];
+        graphics.set(next); toast(`Graphics: ${GFX_LABEL[next]}`);
+        if (mode === "pause") { mode = pauseFrom; pause(); } else title();
+        break;
+      }
     }
   }
 

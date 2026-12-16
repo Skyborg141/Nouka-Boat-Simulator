@@ -1,6 +1,7 @@
 // Grass, rice, trees, palms, flowers, birds and fireflies. Everything that sways uses the
 // shared wind uniforms, so storms bend the whole countryside at once.
 import * as THREE from "three";
+import { addCloudShadow } from "./fx.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { rng, fbm, clamp } from "./noise.js";
 import { heightAt, riverX, villageCenter } from "./world.js";
@@ -32,7 +33,7 @@ function addWind(material, { height = 1, bend = 1, flutter = 0 } = {}) {
           ${flutter ? `transformed += normal * sin(uTime * 9.0 + position.x * 4.0 + ph) * ${flutter.toFixed(3)} * (0.3 + uWind);` : ""}
         }`);
   };
-  return material;
+  return addCloudShadow(material);
 }
 
 // Shadow-casting cut-out leaves need a matching depth material

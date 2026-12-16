@@ -59,7 +59,7 @@ export function createChunks(scene, { T, kit, houseKit, terrainMat }) {
       const sc = (0.55 + r() * 0.6) * (1 + w.forest * 0.35);
       grass.push({ x, y: y - 0.05, z, rot: r() * 6.28, scale: sc, sy: 0.7 + r() * 0.6, color: hsl(0.23 + r() * 0.06, 0.45 + r() * 0.2, 0.36 + r() * 0.14) });
     }
-    if (grass.length) near.add(plantInstances(kit.grass.geo, kit.grass.mat, grass, { shadow: false }));
+    if (grass.length) { const m = plantInstances(kit.grass.geo, kit.grass.mat, grass, { shadow: false }); m.layers.set(1); near.add(m); }
     yield;
 
     // ---- Rice in the paddy plots near the river ----
@@ -76,7 +76,7 @@ export function createChunks(scene, { T, kit, houseKit, terrainMat }) {
         const sc = 0.75 + r() * 0.4;
         rice.push({ x, y: heightAt(x, z) - 0.05, z, rot: r() * 6.28, scale: sc, color: hsl(0.2 + r() * 0.04, 0.6, 0.45 + r() * 0.1) });
       }
-      if (rice.length) near.add(plantInstances(kit.rice.geo, kit.rice.mat, rice, { shadow: false }));
+      if (rice.length) { const m = plantInstances(kit.rice.geo, kit.rice.mat, rice, { shadow: false }); m.layers.set(1); near.add(m); }
       yield;
     }
 
@@ -179,7 +179,7 @@ export function createChunks(scene, { T, kit, houseKit, terrainMat }) {
       if (y < 0.3 || nearHome(x, z, 6) || fieldAt(x, z)) continue;
       kash.push({ x, y: y - 0.05, z, rot: r() * 6.28, scale: 0.8 + r() * 0.5, sy: 0.85 + r() * 0.35 });
     }
-    if (kash.length) near.add(plantInstances(kit.kash.geo, kit.kash.mat, kash, { shadow: false }));
+    if (kash.length) { const m = plantInstances(kit.kash.geo, kit.kash.mat, kash, { shadow: false }); m.layers.set(1); near.add(m); }
 
     // ---- Homesteads (the home reach has its own, hand-placed village) ----
     const proc = houses.filter((h) => h.proc);

@@ -13,6 +13,7 @@ import { heightAt, riverX, riverHalfWidth } from "../world.js";
 import { waveHeight } from "../water.js";
 import { human, pose } from "../people.js";
 import { mooredBoat, sharedHull } from "../boat.js";
+import { makeWake } from "../wake.js";
 
 const G = 9.8, BULLET = 85, CULL = 430;
 
@@ -278,6 +279,7 @@ export function createHazards(scene, { T, audio }) {
   function disposeTree(o) { o.traverse((c) => { if (c.isMesh && c.geometry && !c.geometry.userData.shared && c.geometry !== laserGeo && c.geometry !== tracerGeo && c.geometry !== grenadeGeo && c.geometry !== ringGeo && c.geometry !== blastGeo) c.geometry.dispose(); }); }
   function clear() {
     for (const c of root.children.slice()) { root.remove(c); disposeTree(c); }
+    for (const u of police) { scene.remove(u.wake.mesh); u.wake.mesh.geometry.dispose(); }
     crocs = []; shooters = []; police = []; coins = []; bullets = []; grenades = []; pirateBoats = []; dock = null; tornado = null; L = null;
     coinMesh.count = 0; tw.group.visible = false; tornadoCD = 15;
     splash.clear(); fire.clear(); flash.intensity = 0; audio.tornado = 0; audio.siren = 0; beacon.intensity = 0;
@@ -346,6 +348,7 @@ export function createHazards(scene, { T, audio }) {
     s.laser = new THREE.Mesh(laserGeo, laserMat.clone());
     s.laser.visible = false;
     root.add(s.laser);
+    s.wake = makeWake(scene, T, { samples: 90, maxAge: 7 });
     shooters.push(s);
     police.push(s);
   }
@@ -513,7 +516,7 @@ export function createHazards(scene, { T, audio }) {
     for (const u of police) {
       const far = Math.abs(u.z - st.z) > CULL + 150;
       u.pb.group.visible = !far;
-      if (far && !u.chase) continue;
+      if (far && !u.chase) { u.wake.update(dt, t, { x: u.x, z: u.z, fx: 0, fz: 1, speed: 0, half: 3.8, beam: 1.2 }, ctx.amp, light, false); continue; }
       const dx = st.x - u.x, dz = st.z - u.z, d = Math.hypot(dx, dz);
       if (!u.chase && alive && d < 150) { u.chase = true; audio.sfx("warn", 0.6); }
       if (u.chase && (d > 230 || !alive)) { u.chase = false; u.home = { x: u.x, z: u.z }; }
@@ -546,6 +549,7 @@ export function createHazards(scene, { T, audio }) {
       u.x = nx; u.z = nz;
       u.pb.group.position.set(u.x, waveHeight(u.x, u.z, t, ctx.amp) - 0.05, u.z);
       u.pb.group.rotation.y = u.heading;
+      u.wake.update(dt, t, { x: u.x, z: u.z, fx: Math.sin(u.heading), fz: Math.cos(u.heading), speed: u.speed, half: 3.8, beam: 1.2 }, ctx.amp, light);
       u.pb.body.rotation.set(-Math.min(0.12, u.speed * 0.012) + Math.sin(t * 1.2 + u.ph) * 0.03 * (0.3 + ctx.amp), 0, -turn / Math.max(dt, 1e-4) * 0.08 + Math.sin(t + u.ph) * 0.05 * (0.3 + ctx.amp));
       // Lights flash red/blue while chasing
       const on = u.chase ? 1 : 0, ph = Math.floor(t * 6) % 2;

@@ -3,6 +3,7 @@
 // The water surface travels with the boat: fine squares close by, growing toward the horizon.
 import * as THREE from "three";
 import { riverHalfWidth } from "./world.js";
+import { addCloudShadow } from "./fx.js";
 
 const FINE = 1.6, FINE_HALF = 150, FAR = 2700, GROW = 1.14;
 function axis() {
@@ -57,6 +58,7 @@ export function buildWater(T) {
     uTime: { value: 0 }, uAmp: { value: 0.2 }, uRain: { value: 0 }, uFlow: { value: 0.6 },
     uNormal: { value: T.waterNormal }, uDetail: { value: 0.35 }, uLight: { value: 1 },
     uWidth: { value: wtex }, uWidthZ0: { value: 0 },
+    uRefl: { value: null }, uReflMat: { value: new THREE.Matrix4() }, uReflAmt: { value: 0 },
   };
   let wz0 = NaN;
   function refreshWidth(z) {
@@ -81,7 +83,7 @@ export function buildWater(T) {
     sh.vertexShader = sh.vertexShader
       .replace("#include <common>", `#include <common>
         uniform float uTime; uniform float uAmp;
-        varying vec3 vWPos; varying float vEdge; varying float vCrest;
+        varying vec3 vWPos; varying float vEdge; varying float vCrest; varying vec3 vWaveN;
         ${riverGlsl}
         void wave(vec2 d, float L, float s, vec2 p0, inout vec3 P, inout vec3 Tn, inout vec3 Bn) {
           float k = 6.2831853 / L; float c = sqrt(9.8 / k);
@@ -98,6 +100,7 @@ export function buildWater(T) {
         vec3 P = vec3(0.0); vec3 T = vec3(1.0, 0.0, 0.0); vec3 B = vec3(0.0, 0.0, 1.0);
         ${glslWaves}
         vec3 objectNormal = normalize(cross(B, T));
+        vWaveN = objectNormal;
         #ifdef USE_TANGENT
           vec3 objectTangent = vec3(1.0, 0.0, 0.0);
         #endif`)
@@ -110,7 +113,8 @@ export function buildWater(T) {
     sh.fragmentShader = sh.fragmentShader
       .replace("#include <common>", `#include <common>
         uniform float uTime; uniform float uRain; uniform float uFlow; uniform sampler2D uNormal; uniform float uDetail; uniform float uAmp;
-        varying vec3 vWPos; varying float vEdge; varying float vCrest;
+        uniform sampler2D uRefl; uniform mat4 uReflMat; uniform float uReflAmt;
+        varying vec3 vWPos; varying float vEdge; varying float vCrest; varying vec3 vWaveN;
         float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         // Expanding rain rings: gradient added to the surface normal
         vec2 ripples(vec2 p, float cellSize, float t) {
@@ -147,9 +151,21 @@ export function buildWater(T) {
         float n = texture2D(uNormal, vWPos.xz * 0.11 + uTime * 0.01).x;
         float foam = smoothstep(0.93, 1.0, vEdge + n * 0.05) + smoothstep(0.55, 0.95, vCrest + n * 0.4) * smoothstep(0.45, 0.8, uAmp);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75), clamp(foam, 0.0, 1.0) * 0.6);`)
+      .replace("#include <opaque_fragment>", `
+        // Mirror reflection of the banks, trees, boats and sky, broken up by the waves
+        if (uReflAmt > 0.0) {
+          vec4 rc = uReflMat * vec4(vWPos.x, 0.0, vWPos.z, 1.0);
+          vec2 ruv = rc.xy / rc.w + vWaveN.xz * 0.06 + slope * 0.05;
+          vec3 refl = texture2D(uRefl, clamp(ruv, 0.001, 0.999)).rgb;
+          float fres = 0.02 + 0.98 * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 5.0);
+          float k = clamp(fres * 1.15, 0.0, 0.95) * uReflAmt * (1.0 - smoothstep(0.85, 1.0, vEdge) * 0.6);
+          outgoingLight = mix(outgoingLight, refl * 0.92, k);
+        }
+        #include <opaque_fragment>`)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 0.2, uRain * 0.6 + shallow * 0.15);`);
   };
+  addCloudShadow(mat);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   mesh.renderOrder = 2; // after the boats' invisible lids, so the river never shows inside a hull

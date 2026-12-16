@@ -218,6 +218,21 @@ export function makeTextures() {
     t.needsUpdate = true;
     T.waterNormal = t;
   }
+  {
+    // Tiling cloud cover, used to drift cloud shadows across the land and water
+    const S = 256, P = 4;
+    const data = new Uint8Array(S * S * 4);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const v = fbm((x / S) * P, (y / S) * P, { octaves: 5, seed: 333, period: P });
+      const i = (y * S + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = Math.max(0, Math.min(255, v * 255)); data[i + 3] = 255;
+    }
+    const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
+    t.needsUpdate = true;
+    T.clouds = t;
+  }
 
   // ---- Soft round sprite (glows, fireflies, foam) ----
   {

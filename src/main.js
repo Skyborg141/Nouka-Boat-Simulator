@@ -19,6 +19,7 @@ import { lerp } from "./noise.js";
 import { buildAnimals } from "./animals.js";
 import { buildPeople } from "./people.js";
 import { createGame } from "./game/game.js";
+import { cloudU, createReflection, createLensPass } from "./fx.js";
 
 const $ = (id) => document.getElementById(id);
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -89,7 +90,35 @@ async function init() {
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.4, 0.55, 0.9);
   composer.addPass(bloom);
+  const lens = createLensPass();
+  composer.addPass(lens);
   composer.addPass(new OutputPass());
+  const lu = lens.uniforms;
+  lu.uRes.value.set(window.innerWidth, window.innerHeight);
+
+  // ---- Realism extras: cloud shadows, river reflections ----
+  cloudU.uCloudTex.value = T.clouds;
+  camera.layers.enable(1); // grass, rice and kash live on layer 1 (left out of the reflections)
+  const reflection = createReflection(renderer, scene, camera, water);
+
+  // ---- Graphics quality: Low (phones, old laptops) · Medium · High ----
+  const GFX = ["low", "medium", "high"];
+  let gfx = (() => { try { const v = localStorage.getItem("nouka.gfx"); if (GFX.includes(v)) return v; } catch { /* ignore */ }
+    return params.has("low") || matchMedia("(pointer: coarse)").matches ? "low" : "high"; })();
+  if (params.get("gfx") && GFX.includes(params.get("gfx"))) gfx = params.get("gfx");
+  function setGraphics(q) {
+    gfx = q;
+    try { localStorage.setItem("nouka.gfx", q); } catch { /* ignore */ }
+    const pr = Math.min(window.devicePixelRatio, q === "low" ? 1 : q === "medium" ? 1.25 : 1.5);
+    renderer.setPixelRatio(pr); composer.setPixelRatio(pr);
+    renderer.setSize(window.innerWidth, window.innerHeight); composer.setSize(window.innerWidth, window.innerHeight);
+    reflection.quality = q;
+    lu.uShafts.value = q === "low" ? 0 : 1;
+    const ms = q === "low" ? 1024 : 2048;
+    if (atmo.sun.shadow.mapSize.x !== ms) { atmo.sun.shadow.mapSize.set(ms, ms); atmo.sun.shadow.map?.dispose(); atmo.sun.shadow.map = null; }
+    water.material.envMapIntensity = q === "low" ? 1 : 0.55;
+  }
+  setGraphics(gfx);
 
   // ---- Cameras: chase (behind the boat) and free orbit ----
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -217,6 +246,7 @@ async function init() {
   };
   game = createGame({
     scene, T, boat, atmo, audio, teleport, setCam, chunks,
+    graphics: { get: () => gfx, set: setGraphics },
     setWeatherUI: (k) => { wbar.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.w === k)); $("w-name").textContent = WEATHERS[k].label; },
     showWeatherBar: (on) => wbar.classList.toggle("hidden", !on),
   });
@@ -227,6 +257,8 @@ async function init() {
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
     composer.setSize(window.innerWidth, window.innerHeight);
+    reflection.resize();
+    lu.uRes.value.set(window.innerWidth, window.innerHeight);
   });
 
   // ---- First frame ----
@@ -254,6 +286,7 @@ async function init() {
 
   const clock = new THREE.Clock();
   let t = 0, hudT = 0;
+  const sunScreen = new THREE.Vector3();
   function frame() {
     requestAnimationFrame(frame);
     const realDt = Math.min(clock.getDelta(), 0.05);
@@ -329,6 +362,20 @@ async function init() {
       $("place").textContent = `${BIOME_NAME[biomeName(boat.state.z)]} · ${Math.abs(km) < 0.05 ? "home" : `${Math.abs(km).toFixed(1)} km ${km > 0 ? "downstream" : "upstream"}`}`;
     }
 
+    // Cloud shadows drift with the wind; only on fairly clear days with the sun up
+    cloudU.uCloudOff.value.x += wind.uWindDir.value.x * dt * (0.004 + env.wind * 0.012);
+    cloudU.uCloudOff.value.y += wind.uWindDir.value.y * dt * (0.004 + env.wind * 0.012);
+    cloudU.uCloudAmt.value = env.day * (1 - env.cur.overcast) * (0.25 + env.cur.cloud * 0.5);
+    // Lens: rain on the lens (not under the canopy in first person), sun shafts when the sun is in view
+    lu.uTime.value = t;
+    lu.uRain.value = env.rain * (camMode === "first" ? 0.45 : 1);
+    sunScreen.copy(camera.position).addScaledVector(env.sunDir, 1000).project(camera);
+    const inView = sunScreen.z < 1 ? Math.max(0, 1 - Math.max(Math.abs(sunScreen.x), Math.abs(sunScreen.y)) * 0.7) : 0;
+    lu.uSun.value.set(sunScreen.x * 0.5 + 0.5, sunScreen.y * 0.5 + 0.5);
+    lu.uSunAmt.value = inView * env.day * (1 - env.cur.overcast) * (1 - env.cur.fog * 20);
+    lu.uSat.value = 1.06 - env.cur.overcast * 0.12 + env.dusk * 0.08;
+    lu.uTint.value.set(1 + env.dusk * 0.04, 1, 1 - env.dusk * 0.03 + env.night * 0.04);
+    reflection.render(0);
     composer.render(dt);
   }
   window.__app = { atmo, boat, setCam, scene, renderer, camera, controls, people, village, chunks, water, game, riverX, heightAt };

@@ -4,9 +4,9 @@ Run contraband down an endless Bengal river in a wooden engine *nouka*: past vil
 
 **Live demo:** https://nouka-boat-simulator.vercel.app
 
-| Sunny morning | Storm | Village at night |
+| Dusk on the river | Storm | Village at night |
 |---|---|---|
-| ![Sunny morning](docs/sunny-dusk.jpg) | ![Storm](docs/storm.jpg) | ![Village at night](docs/village-night.jpg) |
+| ![Dusk on the river](docs/sunny-dusk.jpg) | ![Storm](docs/storm.jpg) | ![Village at night](docs/village-night.jpg) |
 | **Main menu** | **Boatyard** | **Tornado in a storm** |
 | ![Menu](docs/menu.jpg) | ![Boatyard](docs/boatyard.jpg) | ![Tornado](docs/tornado.jpg) |
 | **Police on your tail** | **Grenade incoming** | **Crocodile charging** |
@@ -56,6 +56,10 @@ Time is not yours to control: the clock runs through dawn, day, dusk and night, 
 
 ## What's in the scene
 
+- **Graphics:** the river mirrors the banks, trees, houses and boats (rippled by the waves and stronger at low angles, like real water); boats leave a V-shaped foam wake that spreads and fades; cloud shadows drift across the land and water; rain drops run down the camera lens in the rain; sun shafts when you look toward a low sun; a soft vignette and colour grade that changes with the weather and time of day. **Graphics: Low / Medium / High** in the menu (phones start on Low: no reflections, lower resolution).
+
+![Reflections and wake](docs/reflections.jpg)
+
 - **An endless river:** the world is built in 200 m slices ahead of the boat (a little each frame, so it never stutters) and cleared away behind it. Every 800 m the river changes character, blending smoothly from one reach to the next:
   - **Villages:** homesteads on both banks, ghats, palms, cattle, people at work, someone fishing from the bank.
   - **Paddy fields:** rice to the horizon, farmers bent over the rows, egrets, lone palms and far tree lines.
@@ -101,6 +105,8 @@ src/
   chunks.js      streams the endless river: builds and clears 200 m chunks around the boat
   hamlets.js     homesteads for the other villages, merged into a few meshes per chunk
   water.js       wave shader on a surface that travels with the boat (+ the same waves on the CPU)
+  wake.js        V-shaped foam wakes behind boats
+  fx.js          river reflections, cloud shadows, lens rain, sun shafts and colour grading
   sky.js         sky dome shader and the scene used for reflections
   atmosphere.js  weather presets, random-speed clock, lights, fog, rain, lightning
   nature.js      grass, rice, kash, trees, palms, bamboo, flowers, bird flocks, fireflies, wind

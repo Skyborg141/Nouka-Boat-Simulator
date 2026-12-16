@@ -4,6 +4,7 @@
 // away and there is only water to the horizon. Neighbouring reaches blend into each other.
 // Everything is generated from z (and x), so the same place always looks the same.
 import * as THREE from "three";
+import { addCloudShadow } from "./fx.js";
 import { fbm, smoothstep, lerp, clamp } from "./noise.js";
 
 export const WATER_Y = 0;
@@ -296,6 +297,7 @@ export function terrainMaterial(T) {
       `)
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.32, uWet * (0.5 + 0.5 * vSplat.x));");
   };
+  addCloudShadow(mat);
   return { mat, uniforms };
 }
 
