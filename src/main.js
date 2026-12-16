@@ -20,6 +20,7 @@ import { buildAnimals } from "./animals.js";
 import { buildPeople } from "./people.js";
 import { createGame } from "./game/game.js";
 import { cloudU, createReflection, createLensPass } from "./fx.js";
+import { loadAssets } from "./assets.js";
 
 const $ = (id) => document.getElementById(id);
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -44,6 +45,8 @@ async function init() {
   const fitFov = () => { camera.fov = (camera.aspect < 1 ? 72 : 55) + (camMode === "first" ? 14 : 0); camera.updateProjectionMatrix(); };
 
   const T = makeTextures();
+  await status("Loading models and materials…");
+  await loadAssets(renderer, (f) => { $("loading-text").textContent = `Loading models and materials… ${Math.round(f * 100)}%`; });
   await status("Shaping the river and fields…");
   const sky = buildSky();
   scene.add(sky.mesh);
@@ -113,6 +116,7 @@ async function init() {
     renderer.setPixelRatio(pr); composer.setPixelRatio(pr);
     renderer.setSize(window.innerWidth, window.innerHeight); composer.setSize(window.innerWidth, window.innerHeight);
     reflection.quality = q;
+    sky.setQuality(q);
     lu.uShafts.value = q === "low" ? 0 : 1;
     const ms = q === "low" ? 1024 : 2048;
     if (atmo.sun.shadow.mapSize.x !== ms) { atmo.sun.shadow.mapSize.set(ms, ms); atmo.sun.shadow.map?.dispose(); atmo.sun.shadow.map = null; }

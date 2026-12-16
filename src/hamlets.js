@@ -2,6 +2,8 @@
 // small bathing ghat. All the houses of one chunk are merged per material, so a whole village
 // costs only a handful of draw calls. Windows and lanterns share the home village's glowing materials.
 import * as THREE from "three";
+import { hasHouseModel, housePieces } from "./houses3d.js";
+import { A, pbr } from "./assets.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { heightAt, riverX, riverHalfWidth } from "./world.js";
 
@@ -16,8 +18,8 @@ export function makeHouseKit(T, village) {
     roof: new THREE.MeshStandardMaterial({ map: tinTex, bumpMap: tinBump, bumpScale: 2.5, metalness: 0.55, roughness: 0.42, side: THREE.DoubleSide }),
     rust: new THREE.MeshStandardMaterial({ map: tinTex, bumpMap: tinBump, bumpScale: 2.5, color: 0xb0704a, metalness: 0.35, roughness: 0.6, side: THREE.DoubleSide }),
     thatch: new THREE.MeshStandardMaterial({ map: T.straw, roughness: 1, side: THREE.DoubleSide }),
-    wood: new THREE.MeshStandardMaterial({ map: T.wood, roughness: 0.8 }),
-    straw: new THREE.MeshStandardMaterial({ map: T.straw, roughness: 1 }),
+    wood: A.tex.planks_light ? pbr("planks_light", {}) : new THREE.MeshStandardMaterial({ map: T.wood, roughness: 0.8 }),
+    straw: A.tex.thatch ? pbr("thatch", { color: 0xe8d8a8, key: "stack" }) : new THREE.MeshStandardMaterial({ map: T.straw, roughness: 1 }),
     window: village.windowMat,
     lantern: village.lanternMat,
   };
@@ -44,6 +46,10 @@ export function buildHamlet(kit, houses, seedOf = (h) => h.seed || 1) {
     const y0 = heightAt(h.x, h.z);
     frame = m4.compose(new THREE.Vector3(h.x, y0, h.z), q.setFromAxisAngle(up, h.rot), one).clone();
     const roofMat = rnd() < 0.2 ? kit.thatch : rnd() < 0.35 ? kit.rust : kit.roof;
+    if (hasHouseModel()) {
+      for (const { geo, mat } of housePieces(roofMat === kit.thatch ? "thatch" : "tin", w, d, rnd, kit.window)) add(geo, mat);
+      add(new THREE.BoxGeometry(0.22, 0.32, 0.22), kit.lantern, at(0.95, 2.45, d / 2 + 0.12));
+    } else {
     add(new THREE.BoxGeometry(w + 0.8, 0.5, d + 0.8), kit.plinth, at(0, 0.2, 0));
     add(new THREE.BoxGeometry(w, ht, d), kit.wall, at(0, 0.45 + ht / 2, 0));
     const pitch = roofMat === kit.thatch ? 0.62 : 0.5, rise = (d / 2) * Math.tan(pitch);
@@ -57,6 +63,7 @@ export function buildHamlet(kit, houses, seedOf = (h) => h.seed || 1) {
       add(new THREE.BoxGeometry(1.1, 0.1, 0.18), kit.wood, at(sx * w * 0.3, 1.57, d / 2 + 0.06));
     }
     add(new THREE.BoxGeometry(0.22, 0.32, 0.22), kit.lantern, at(0.95, 2.7, d / 2 + 0.25));
+    }
     if (h.small) continue;
     // Haystack beside the house
     const hx = -(w / 2 + 4), hz = -4, s = 0.65 + rnd() * 0.25;

@@ -430,7 +430,7 @@ export function createGame({ scene, T, boat, atmo, audio, teleport, setWeatherUI
   $("btn-pause").onclick = () => { audio.start(); setPausedKey(); };
 
   return {
-    title, update, pause: setPausedKey, toast,
+    title, update, hazards, pause: setPausedKey, toast,
     start(n) { if (!profile) profile = newProfile(); startLevel(n); },
     free() { startFree(); },
     previewSpec(id) { boat.setSpec(boatStats(id, {})); }, // for screenshots

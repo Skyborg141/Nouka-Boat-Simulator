@@ -1,6 +1,8 @@
 // A small Bengal homestead: mud-walled houses with tin roofs around a courtyard,
 // a flower garden, haystacks, a bamboo fence, door lanterns and a wooden ghat (jetty).
 import * as THREE from "three";
+import { hasHouseModel, housePieces, houseMaterials } from "./houses3d.js";
+import { pbr, A } from "./assets.js";
 import { heightAt, riverX, riverHalfWidth, villageCenter, VILLAGE, homes } from "./world.js";
 
 export function buildVillage(scene, T) {
@@ -24,6 +26,26 @@ export function buildVillage(scene, T) {
     const y0 = heightAt(x, z);
     g.position.set(x, y0, z);
     g.rotation.y = rot;
+    const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.32, 0.22), lanternMat);
+    lantern.position.set(0.95, 0.45 + 2.25, d / 2 + 0.25);
+    g.add(lantern);
+    if (hasHouseModel()) {
+      const rnd = (() => { let s = Math.floor(x * 73 + z * 19) >>> 0; return () => { s = (Math.imul(s ^ (s >>> 15), 2246822519) + 0x6d2b79f5) >>> 0; return s / 4294967296; }; })();
+      for (const { geo, mat } of housePieces(withLight || rnd() < 0.75 ? "tin" : "thatch", w, d, rnd, windowMat)) {
+        const m = new THREE.Mesh(geo, mat);
+        if (mat !== windowMat) shadowy(m);
+        g.add(m);
+      }
+      lantern.position.set(0.95, 2.45, d / 2 + 0.12);
+      if (withLight) {
+        const light = new THREE.PointLight(0xffb060, 0, 16, 2);
+        light.position.copy(lantern.position).add(new THREE.Vector3(0, -0.1, 0.25));
+        g.add(light);
+        lights.push(light);
+      }
+      scene.add(g);
+      return g;
+    }
     g.add(shadowy(new THREE.Mesh(new THREE.BoxGeometry(w + 0.8, 0.5, d + 0.8), plinthMat)).translateY(0.2));
     const walls = shadowy(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat));
     walls.position.y = 0.45 + h / 2;
@@ -60,10 +82,7 @@ export function buildVillage(scene, T) {
     const back = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.75, 0.06), windowMat);
     back.position.set(0, 0.45 + 1.55, -d / 2 - 0.03);
     g.add(back);
-    // Hanging lantern by the door, with a real light at night
-    const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.32, 0.22), lanternMat);
-    lantern.position.set(0.95, 0.45 + 2.25, d / 2 + 0.25);
-    g.add(lantern);
+
     // Real lights only at the main homestead (each light costs every pixel some work)
     if (withLight) {
       const light = new THREE.PointLight(0xffb060, 0, 16, 2);
@@ -84,7 +103,7 @@ export function buildVillage(scene, T) {
   }
 
   // Haystacks
-  const strawMat = new THREE.MeshStandardMaterial({ map: T.straw, roughness: 1 });
+  const strawMat = A.tex.thatch ? pbr("thatch", { color: 0xe8d8a8, key: "stack" }) : new THREE.MeshStandardMaterial({ map: T.straw, roughness: 1 });
   const stacks = [[v.x - 14, v.z - 31, 1], [v.x + 9, v.z - 30, 0.8], [v.x - 24, v.z + 22, 0.9]];
   // One haystack beside each of the other homesteads, behind and to the side of the house
   for (const hm of homes()) if (!hm.main) stacks.push([hm.x - Math.sin(hm.rot) * 5 + Math.cos(hm.rot) * (hm.w / 2 + 4), hm.z - Math.cos(hm.rot) * 5 - Math.sin(hm.rot) * (hm.w / 2 + 4), 0.75]);
@@ -101,7 +120,7 @@ export function buildVillage(scene, T) {
 
   // Flower garden in front of the courtyard, ringed by a bamboo fence
   const garden = { x: v.x + 10, z: v.z };
-  const bambooMat = new THREE.MeshStandardMaterial({ color: 0xc9b06b, roughness: 0.7 });
+  const bambooMat = A.tex.bark ? (() => { const m = pbr("bark", { key: "bamboo" }).clone(); m.color.setRGB(2.6, 2.3, 1.4); m.normalScale.set(0.4, 0.4); return m; })() : new THREE.MeshStandardMaterial({ color: 0xc9b06b, roughness: 0.7 });
   const post = new THREE.CylinderGeometry(0.05, 0.06, 1.1, 6);
   const posts = [];
   const W = 10, D = 7;

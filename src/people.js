@@ -3,6 +3,8 @@
 // with pots and bundles, a herder with the cattle and children playing football.
 // They wave when the boat passes close, and go indoors at night or in heavy rain.
 import * as THREE from "three";
+import { hasHumanModel, makeHuman, applyPose } from "./human3d.js";
+export { applyPose };
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { rng, lerp } from "./noise.js";
 import { heightAt, riverX, riverHalfWidth, riverSigned, villageCenter, VILLAGE, homes } from "./world.js";
@@ -30,7 +32,12 @@ const SAREE = [0xc2185b, 0xe0a100, 0xd84315, 0x2e7d32, 0x6a1b9a, 0x1565c0, 0xb71
 const HAIR = 0x15110f;
 
 // ---------------------------------------------------------------- A person with joints
-export function human(r, { female = false, kid = false, hat = false, prop = null, hostile = false, police = null } = {}) {
+export function human(r, opts = {}) {
+  // The Blender-made, skinned person when it's loaded; the old blocky one otherwise
+  if (hasHumanModel()) return makeHuman(r, opts);
+  return blockHuman(r, opts);
+}
+function blockHuman(r, { female = false, kid = false, hat = false, prop = null, hostile = false, police = null } = {}) {
   const pick = (a) => a[Math.floor(r() * a.length)];
   const skin = pick(SKIN);
   // River dacoits dress dark, with a red cloth tied round the head
@@ -140,6 +147,26 @@ export function pose(p, k, t, ph) {
   aR.rotation.set(...ar); aL.rotation.set(...al);
   lR.rotation.x = lr; lL.rotation.x = ll;
   p.body.position.y = -drop * p.body.scale.y;
+  if (p.skinned) {
+    // Knees and elbows (the skinned people have them)
+    let kr = 0.04, kl = 0.04, er = -0.18, el = -0.18;
+    if (k === "walk" || k === "run" || k === "carry") {
+      const amp = k === "run" ? 1.4 : 0.8, c = Math.cos(ph);
+      kr = 0.08 + Math.max(0, -c) * amp; kl = 0.08 + Math.max(0, c) * amp; er = el = k === "run" ? -1.1 : -0.3;
+      if (k === "carry") el = -0.4;
+    } else if (k === "bend") { kr = kl = 0.3; er = el = -0.35; }
+    else if (k === "scrub") { kr = kl = 1.0; er = el = -0.5; }
+    else if (k === "sweep") { kr = kl = 0.2; er = -0.4; el = -0.6; }
+    else if (k === "sit") { kr = kl = 0.15; er = el = -0.7; }
+    else if (k === "sitFish") { kr = 1.2; kl = 1.1; er = -0.4; el = -0.7; }
+    else if (k === "fish") { kr = kl = 0.1; er = -0.4; el = -0.7; }
+    else if (k === "aim") { kr = 0.15; kl = 0.25; er = -0.25; el = -0.35; }
+    else if (k === "throw") { kr = 0.25; kl = 0.15; er = -0.7; el = -0.4; }
+    if (p.waving) er = -0.6 + Math.sin(t * 9) * 0.2;
+    p.knees[0] = kr; p.knees[1] = kl; p.elbows[0] = er; p.elbows[1] = el;
+    p.head.rotation.set(0, spineYaw * 0.6, 0);
+    applyPose(p);
+  }
 }
 
 // ---------------------------------------------------------------- The village population

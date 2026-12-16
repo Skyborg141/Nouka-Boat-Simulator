@@ -56,6 +56,20 @@ Time is not yours to control: the clock runs through dawn, day, dusk and night, 
 
 ## What's in the scene
 
+- **Made in Blender:** every model and material in the game is built by Python scripts that drive Blender (`blender/`), so they can be rebuilt and changed in code:
+  - **Baked PBR materials** (albedo, normal map, ambient occlusion and roughness) for grass, river mud, sand, tarred boat planks, light planks, bark, mud plaster, corrugated tin, thatch, woven bamboo matting, cotton cloth, skin, crocodile hide and animal coats. They are procedural Blender node trees baked with Cycles and tile seamlessly.
+  - **Models:**
+    - a clinker-built nouka with ribs, thwarts, floorboards and a woven *chhoi* canopy;
+    - a detailed long-tail diesel engine with flywheel, fuel tank, exhaust and shaft;
+    - a hurricane lantern;
+    - rigged villagers on one shared skeleton, with outfits: lungi, saree, kurta, police and coast guard uniforms, gamchha, bamboo hats, caps;
+    - their rifles, fishing rods and brooms;
+    - mango trees, coconut palms, bamboo clumps and banana plants;
+    - mud houses with tin or thatch roofs, verandas, barred windows and shutters;
+    - a crocodile with keeled scutes and a hinged jaw;
+    - zebu cattle, goats, ducks and egrets.
+- **Sky:** volumetric clouds ray-marched through a 3D noise texture. Light scatters through them (silver linings, dark bases, storm towers) and they drift with the wind. Their cover and darkness follow the weather. Sunrise and sunset glow, sun and moon, stars, lightning and horizon haze matched to the fog.
+- **River colour from real depth:** the river bed around the boat is sampled into a depth map. Water is dark green-brown where it's deep, silty and lighter in the shallows, with a broken foam line and little waves washing in at the shore.
 - **Graphics:** the river mirrors the banks, trees, houses and boats (rippled by the waves and stronger at low angles, like real water); boats leave a V-shaped foam wake that spreads and fades; cloud shadows drift across the land and water; rain drops run down the camera lens in the rain; sun shafts when you look toward a low sun; a soft vignette and colour grade that changes with the weather and time of day. **Graphics: Low / Medium / High** in the menu (phones start on Low: no reflections, lower resolution).
 
 ![Reflections and wake](docs/reflections.jpg)
@@ -69,12 +83,11 @@ Time is not yours to control: the clock runs through dawn, day, dusk and night, 
   The order is fixed near home and random beyond, so every trip is different but each place stays the same when you come back. The HUD shows which reach you're in and how far you've travelled.
 
 - **River:** Gerstner waves computed on the GPU that grow with the wind, flowing ripples, rain rings on the surface, muddy shallows, foam along the banks and on storm crests, and sky reflections.
-- **Sky:** one shader for day and night colours, sunrise and sunset glow, sun and moon, twinkling stars, clouds whose cover and darkness follow the weather, overcast grey, lightning flashes and horizon haze matched to the fog.
 - **Weather:** five presets that blend smoothly over a few seconds: rain intensity and slant, wind, wave height, cloud cover, fog density, lightning bolts with delayed thunder, and ground that darkens as it gets wet and dries slowly.
 - **Land:** a carved river valley with mud banks and sandy beaches, rice paddies in rows with earthen ridges (*ails*), thousands of grass tufts and rice clumps swaying in the wind, mango trees with red fruit, coconut palms, bamboo and kash grass.
 - **Homesteads:** the home village (a main courtyard plus ten homesteads) and, further along, new homesteads in every village reach: mud-walled houses with corrugated tin roofs, windows and lanterns that glow at night, haystacks, a bamboo-fenced flower garden whose flowers open by day and close at night, and a wooden ghat (jetty).
 - **Villagers:** 31 people going about their day. Farmers in bamboo hats plant rice in the paddies; people fish from the banks and the end of the jetty; a woman washes clothes at the ghat; others sweep their yards, sit and chat, carry water pots and bundles along the bank path or straw from the haystack, a herder walks with the cattle, and children play football. They wave when your boat passes close, go home at nightfall or when heavy rain starts, and come back out afterwards.
-- **Boat:** a hull built from code with a raised bow, a woven bamboo canopy (*chhoi*), a night lantern, and rolling and pitching on the same waves the water shader draws. The river current and the wind push it along, and it runs aground gently on banks and sandbars.
+- **Boat:** a plank-built hull with a raised bow, a woven bamboo canopy (*chhoi*), a night lantern, and rolling and pitching on the same waves the water shader draws. The river current and the wind push it along, and it runs aground gently on banks and sandbars.
 - **Engine:** a long-tail diesel at the stern with a boatman at the tiller. The long shaft swings as you steer, the propeller spins and churns foam, exhaust smoke puffs harder with the throttle, and the engine putt-putts faster as you speed up.
 - **Water in the boat:** the river never shows through the open hull (an invisible lid masks it). Instead, rain and spray collect as bilge water that sloshes as the boat rocks and slowly drains in calm weather. In rough water, spray flies off the bow, with big bursts when it slams into a wave.
 - **Animals:** village cattle and goats that wander, graze with heads down, and swish their tails; a duck family on the river (mother in front, ducklings in a line) that paddles away when your boat comes close; white egrets feeding in the paddies.
@@ -96,9 +109,27 @@ URL options, handy for testing and screenshots: `?level=5` (start that level), `
 
 Import the repo on vercel.com. Vercel detects Vite automatically (build `npm run build`, output `dist`). No environment variables are needed.
 
+## Rebuilding the Blender assets
+
+The built models (`public/models/*.glb`) and textures (`public/tex/*.jpg`) are committed, so you only need Blender to change them. The scripts use Blender as a Python module:
+
+```bash
+pip install bpy                     # Blender 4.x/5.x as a Python module (Python 3.11+ to match the wheel)
+python3 blender/textures.py         # bake every texture set (or name some: textures.py grass mud)
+python3 blender/human.py            # villagers + props
+python3 blender/boat.py             # boat, canopy, engine, lantern
+python3 blender/trees.py            # trees + leaf texture
+python3 blender/buildings.py        # houses + crocodile
+python3 blender/animals.py          # cattle, goats, ducks, egrets
+python3 blender/preview.py public/models/boat.glb boat.png   # quick Cycles preview of a model
+```
+
 ## Project structure
 
 ```
+blender/         Blender scripts that model, texture and export every asset (see above)
+public/models/   the exported glTF models
+public/tex/      the baked texture sets (_albedo, _normal, _arm = AO/roughness/metal)
 src/
   main.js        renderer, post-processing, cameras, input, HUD, main loop
   world.js       river path, reaches, houses, fields, sandbars, terrain height and land chunks
@@ -119,7 +150,10 @@ src/
     game.js      menus, levels, drop-offs, crash physics, HUD, boatyard, save and load screens
     hazards.js   police and coast guard boats, gang grenadiers, crocodiles, tornadoes, coins and the drop-off ghat
     data.js      boats and upgrades, level generator, save files
-  textures.js    every texture, painted in code
+  assets.js      loads the Blender models and baked textures, hands out PBR materials
+  human3d.js     clones the rigged villager, dresses them, and turns the game's joint poses into bone rotations
+  houses3d.js    houses from the Blender models, stretched to each house's size
+  textures.js    small textures still painted in code (water normals, clouds, lens drops…)
   noise.js       seeded random numbers and fractal noise
 legacy-2d/       the original 2D PyOpenGL version (midpoint line and circle algorithms)
 ```

@@ -81,7 +81,7 @@ export function createChunks(scene, { T, kit, houseKit, terrainMat }) {
     }
 
     // ---- Trees, palms and bamboo ----
-    const trees = [], palms = [], bamboo = [], trunks = [];
+    const trees = [], palms = [], bamboo = [], bananas = [], trunks = [];
     const tryAdd = (list, x, z, gap, extra = {}) => {
       const y = heightAt(x, z);
       if (y < 0.5 || fieldAt(x, z) || nearHome(x, z, 9)) return false;
@@ -102,6 +102,7 @@ export function createChunks(scene, { T, kit, houseKit, terrainMat }) {
       }
       for (let i = 0, n = 1 + Math.floor(r() * 3); i < n; i++) { const a = r() * 6.28, d = 7 + r() * 7; tryAdd(palms, h.x + Math.cos(a) * d, h.z + Math.sin(a) * d, 5); }
       if (r() < 0.4 + wc.forest * 0.4) { const a = r() * 6.28, d = 15 + r() * 7; tryAdd(bamboo, h.x + Math.cos(a) * d, h.z + Math.sin(a) * d, 8); }
+      if (kit.banana) for (let i = 0, n = Math.floor(r() * 4); i < n; i++) { const a = r() * 6.28, d = 6 + r() * 6; tryAdd(bananas, h.x + Math.cos(a) * d, h.z + Math.sin(a) * d, 2.5); }
     }
     // The ring of trees around the home courtyard
     if (ci === -1 || ci === 0) {
@@ -144,7 +145,7 @@ export function createChunks(scene, { T, kit, houseKit, terrainMat }) {
     yield;
     const leafCol = (sp, h, s, l) => (sp.color = hsl(h + (r() - 0.5) * 0.05, s, l + (r() - 0.5) * 0.1));
     if (trees.length) {
-      trees.forEach((sp) => leafCol(sp, 0.27, 0.5, 0.5 - wc.forest * 0.06));
+      trees.forEach((sp) => kit.tree.tint ? leafCol(sp, kit.tree.tint[0], kit.tree.tint[1], kit.tree.tint[2] - wc.forest * 0.06) : leafCol(sp, 0.27, 0.5, 0.5 - wc.forest * 0.06));
       c.group.add(plantInstances(kit.tree.wood, kit.tree.woodMat, trees.map((s) => ({ ...s, color: null }))));
       c.group.add(plantInstances(kit.tree.leaves, kit.tree.leafMat, trees, { depth: kit.tree.depth }));
       const fruit = [];
@@ -155,9 +156,13 @@ export function createChunks(scene, { T, kit, houseKit, terrainMat }) {
       if (fruit.length) near.add(plantInstances(kit.fruit.geo, kit.fruit.mat, fruit));
     }
     if (palms.length) {
-      palms.forEach((sp) => leafCol(sp, 0.27, 0.5, 0.5));
+      palms.forEach((sp) => kit.palm.tint ? leafCol(sp, ...kit.palm.tint) : leafCol(sp, 0.27, 0.5, 0.5));
       c.group.add(plantInstances(kit.palm.wood, kit.palm.woodMat, palms.map((s) => ({ ...s, color: null }))));
       c.group.add(plantInstances(kit.palm.leaves, kit.palm.leafMat, palms, { depth: kit.palm.depth }));
+    }
+    if (bananas.length) {
+      bananas.forEach((sp) => { sp.y += 0.15; sp.scale = 0.8 + r() * 0.45; sp.color = hsl(0.22, 0.2, 0.85 + r() * 0.15); });
+      c.group.add(plantInstances(kit.banana.geo, kit.banana.mat, bananas));
     }
     if (bamboo.length) {
       bamboo.forEach((sp) => { sp.scale = 0.85 + r() * 0.4; leafCol(sp, 0.21, 0.55, 0.52); });

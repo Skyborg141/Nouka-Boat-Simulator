@@ -6,6 +6,26 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { rng, lerp } from "./noise.js";
 import { heightAt, riverX, riverHalfWidth, riverSigned, riverDist, villageCenter, VILLAGE, nearHome } from "./world.js";
 import { waveHeight } from "./water.js";
+import { A, pbr, geometryByMaterial } from "./assets.js";
+
+// ---- The Blender models (animals.glb): pieces whose origins are the pivots animated below ----
+const has = () => !!A.gltf.animals;
+const tinted = new Map();
+function coatMat(color, set = "fur") {
+  const k = set + color;
+  if (!tinted.has(k)) { const m = pbr(set, { key: k }).clone(); m.color.setHex(color); m.normalScale.set(0.7, 0.7); tinted.set(k, m); }
+  return tinted.get(k);
+}
+const plainMat = (color, rough = 0.6) => { const k = "p" + color + rough; if (!tinted.has(k)) tinted.set(k, new THREE.MeshStandardMaterial({ color, roughness: rough })); return tinted.get(k); };
+function modelPiece(name, mats) {
+  const g = new THREE.Group();
+  for (const { geo, mat, src } of geometryByMaterial(name, "animals")) {
+    const m = new THREE.Mesh(geo, mats[mat] || src);
+    m.castShadow = true; m.receiveShadow = true;
+    g.add(m);
+  }
+  return g;
+}
 
 const MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
 
@@ -38,6 +58,26 @@ export const onLand = (x, z) => riverDist(x, z) > riverHalfWidth(z) + 4 && heigh
 
 // ---------------------------------------------------------------- Cows and goats
 export function quadruped({ coat, dark, horn, goat = false }) {
+  if (has()) {
+    const pre = goat ? "goat" : "cow";
+    // Coats are lighter in the texture, so tint a little brighter than the old flat colours
+    const c = new THREE.Color(coat).multiplyScalar(1.25).getHex();
+    const mats = { coat: coatMat(c), dark: plainMat(dark, 0.5), horn: plainMat(horn, 0.4) };
+    const root = new THREE.Group();
+    const s = new THREE.Group(); root.add(s);
+    s.add(modelPiece(`${pre}_torso`, mats));
+    const neck = new THREE.Group(); neck.position.set(0, 1.25, 0.82); s.add(neck);
+    neck.add(modelPiece(`${pre}_head`, mats));
+    const legs = [];
+    for (const [lx, lz] of [[0.24, 0.62], [-0.24, 0.62], [0.24, -0.62], [-0.24, -0.62]]) {
+      const hip = new THREE.Group(); hip.position.set(lx * (goat ? 0.8 : 1), 0.82, lz); s.add(hip);
+      hip.add(modelPiece(`${pre}_leg_${lz > 0 ? "front" : "back"}`, mats));
+      legs.push(hip);
+    }
+    const tailPivot = new THREE.Group(); tailPivot.position.set(0, goat ? 1.3 : 1.25, -0.98); s.add(tailPivot);
+    tailPivot.add(modelPiece(`${pre}_tail`, mats));
+    return { root, scaler: s, neck, legs, tail: tailPivot };
+  }
   const root = new THREE.Group();
   const s = new THREE.Group(); root.add(s);
   // Body (with a hump for zebu-type village cattle)
@@ -141,6 +181,11 @@ function duck(adult, r) {
   const coat = adult ? (r() < 0.5 ? 0xf3f1ea : 0x8a6a48) : 0xd9b86a;
   const headCol = adult && coat !== 0xf3f1ea ? 0x1f5b3a : coat;
   const s = adult ? 1 : 0.55;
+  if (has()) {
+    g.add(modelPiece("duck", { feather: coatMat(coat), duckhead: headCol === coat ? coatMat(coat) : plainMat(headCol, 0.35), bill: plainMat(0xe08a18, 0.45) }));
+    g.scale.setScalar(s);
+    return g;
+  }
   g.add(mesh([
     part(sph(0.2), coat, { sx: 0.85, sy: 0.6, sz: 1.35, y: 0.05 }),
     part(cone(0.08, 0.18, 6), coat, { y: 0.1, z: -0.3, rx: -1.9 }),             // tail
@@ -198,6 +243,13 @@ function updateDucks(D, dt, t, boatPos, amp) {
 // ---------------------------------------------------------------- Egrets in the paddies
 export function egret() {
   const g = new THREE.Group();
+  if (has()) {
+    const mats = { egret_white: coatMat(0xffffff), egret_leg: plainMat(0x151512, 0.5), egret_beak: plainMat(0xe0b020, 0.4) };
+    g.add(modelPiece("egret_body", mats));
+    const neck = new THREE.Group(); neck.position.set(0, 0.8, 0.18); g.add(neck);
+    neck.add(modelPiece("egret_neck", mats));
+    return { g, neck };
+  }
   g.add(mesh([
     part(sph(0.16), 0xf6f6f2, { sx: 0.85, sy: 0.85, sz: 1.6, y: 0.68, rx: -0.3 }),
     part(cyl(0.012, 0.012, 0.58, 4), 0x222222, { x: 0.05, y: 0.29 }),

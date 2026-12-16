@@ -7,6 +7,7 @@
 // Every threat is telegraphed (a red aiming line, a red ring where a grenade will land,
 // a crocodile lifting its head before it charges), so a careful skipper can always dodge.
 import * as THREE from "three";
+import { A, pbr, geometryByMaterial } from "../assets.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { rng, clamp, lerp } from "../noise.js";
 import { heightAt, riverX, riverHalfWidth } from "../world.js";
@@ -81,7 +82,43 @@ function part(geo, color, { x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1,
 }
 const cmesh = (parts) => { const m = new THREE.Mesh(mergeGeometries(parts), CMAT); m.castShadow = true; return m; };
 const BACK = 0x34401f, SIDE = 0x4a5530, BELLY = 0x9c9a68;
+// Baked crocodile hide: dark olive on the back, pale yellow under the belly (from the model's belly mask)
+let hideMat = null;
+function crocHide() {
+  if (hideMat) return hideMat;
+  hideMat = pbr("croc", { key: "hide" }).clone();
+  hideMat.normalScale.set(1.4, 1.4);
+  hideMat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute vec4 aBelly;\nvarying float vBelly;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvBelly = aBelly.r;");
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vBelly;")
+      .replace("#include <map_fragment>", "#include <map_fragment>\ndiffuseColor.rgb *= mix(vec3(0.27, 0.29, 0.19), vec3(1.55, 1.42, 1.05), smoothstep(0.1, 0.8, vBelly));");
+  };
+  hideMat.customProgramCacheKey = () => "crochide";
+  return hideMat;
+}
+function crocodileModel(r) {
+  const root = new THREE.Group();
+  const s = 1.15 + r() * 0.35;
+  root.scale.setScalar(s);
+  const piece = (name) => {
+    const g = new THREE.Group();
+    for (const { geo, mat, src } of geometryByMaterial(name, "croc")) {
+      if (geo.attributes.color_1) { geo.setAttribute("aBelly", geo.attributes.color_1); geo.deleteAttribute("color_1"); geo.deleteAttribute("color"); }
+      const m = new THREE.Mesh(geo, mat === "croc" || mat === "croc_belly" ? crocHide() : src);
+      m.castShadow = true; m.receiveShadow = true; g.add(m);
+    }
+    return g;
+  };
+  root.add(piece("croc_body"));
+  const head = piece("croc_head"); head.position.set(0, 0, 0.92); root.add(head);
+  const jaw = piece("croc_jaw"); head.add(jaw);
+  const tail1 = piece("croc_tail1"); tail1.position.set(0, 0, -0.88); root.add(tail1);
+  const tail2 = piece("croc_tail2"); tail2.position.set(0, 0, -1.22); tail1.add(tail2);
+  return { root, head, jaw, tail1, tail2, scale: s };
+}
 function crocodile(r) {
+  if (A.gltf.croc) return crocodileModel(r);
   const root = new THREE.Group();
   const s = 1.15 + r() * 0.35;
   root.scale.setScalar(s);
@@ -130,7 +167,9 @@ function policeBoat(T, r, kind) {
   const K = sharedHull(T);
   const cg = kind === "coastguard";
   if (!pbMats[kind]) pbMats[kind] = {
-    hull: new THREE.MeshStandardMaterial({ color: cg ? 0xf0f0ec : 0x2a4c86, roughness: 0.35, metalness: 0.1, side: THREE.DoubleSide }),
+    // Painted planks: the plank seams and wear show through the paint
+    hull: A.tex.planks_light ? (() => { const m = pbr("planks_light", { side: THREE.DoubleSide, key: kind }).clone(); if (cg) m.color.setRGB(1.6, 1.6, 1.55); else m.color.setRGB(0.32, 0.5, 1.05); m.roughness = 0.75; return m; })()
+      : new THREE.MeshStandardMaterial({ color: cg ? 0xf0f0ec : 0x2a4c86, roughness: 0.35, metalness: 0.1, side: THREE.DoubleSide }),
     stripe: new THREE.MeshStandardMaterial({ color: cg ? 0xe0541e : 0xf2f2ee, roughness: 0.4 }),
     cabin: new THREE.MeshStandardMaterial({ color: cg ? 0xf4f4f0 : 0xe8ecf2, roughness: 0.5 }),
     glass: new THREE.MeshStandardMaterial({ color: 0x18242c, roughness: 0.1, metalness: 0.5 }),
@@ -141,8 +180,8 @@ function policeBoat(T, r, kind) {
   const group = new THREE.Group(), body = new THREE.Group();
   group.add(body);
   const add = (geo, mat, x, y, z, shadow = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; body.add(m); return m; };
-  add(K.hullGeo, M.hull, 0, 0, 0);
-  add(K.floorGeo, M.deck, 0, 0, 0, false);
+  if (K.hullParts) for (const part of K.hullParts) add(part.geo, part.mat === "planks" ? M.hull : M.deck, 0, 0, 0);
+  else { add(K.hullGeo, M.hull, 0, 0, 0); add(K.floorGeo, M.deck, 0, 0, 0, false); }
   const lid = add(K.lid, K.lidMat, 0, 0, 0, false); lid.renderOrder = 1;
   for (const x of [-1, 1]) {
     add(new THREE.BoxGeometry(0.04, 0.1, 3.6), M.stripe, x * 1.16, 0.32, -0.2, false);
@@ -769,6 +808,6 @@ export function createHazards(scene, { T, audio }) {
       for (let j = 0; j < n; j++) splash.spawn(x, y, z, (Math.random() - 0.5) * 6, 1 + Math.random() * 4, (Math.random() - 0.5) * 6, 1, 0.14, 0x7a5a38);
       for (let j = 0; j < n; j++) splash.spawn(x, y, z, (Math.random() - 0.5) * 4, 1 + Math.random() * 3, (Math.random() - 0.5) * 4, 0.9, 0.28, 0xe8eef0);
     },
-    get debug() { return { crocs, shooters, coins, grenades, bullets, tornado, tw }; },
+    get debug() { return { crocs, shooters, police, coins, grenades, bullets, tornado, tw }; },
   };
 }

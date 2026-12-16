@@ -1,6 +1,7 @@
 // Grass, rice, trees, palms, flowers, birds and fireflies. Everything that sways uses the
 // shared wind uniforms, so storms bend the whole countryside at once.
 import * as THREE from "three";
+import { A, geometryByMaterial } from "./assets.js";
 import { addCloudShadow } from "./fx.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { rng, fbm, clamp } from "./noise.js";
@@ -65,11 +66,16 @@ function tuft(blades, w, h, r) {
   for (let i = 0; i < blades; i++) {
     const g = bladeGeometry(w, h * (0.7 + r() * 0.5));
     g.rotateY(r() * Math.PI * 2);
-    g.rotateX((r() - 0.5) * 0.35);
-    g.translate((r() - 0.5) * 0.25, 0, (r() - 0.5) * 0.25);
+    g.rotateX((r() - 0.5) * (blades > 6 ? 0.9 : 0.35));
+    g.rotateY(r() * Math.PI * 2);
+    g.translate((r() - 0.5) * 0.3, 0, (r() - 0.5) * 0.3);
     parts.push(g);
   }
-  return mergeGeometries(parts);
+  const m = mergeGeometries(parts);
+  // Soft, mostly-up normals: a tuft shades like a clump rather than a few flat cards
+  const n = m.attributes.normal, v = new THREE.Vector3();
+  for (let i = 0; i < n.count; i++) { v.fromBufferAttribute(n, i); if (v.y < 0) v.negate(); v.multiplyScalar(0.35).add(new THREE.Vector3(0, 0.65, 0)).normalize(); n.setXYZ(i, v.x, v.y, v.z); }
+  return m;
 }
 
 function grassMaterial(root, tip) {
@@ -198,6 +204,7 @@ function kashTuft(r) {
 // Everything plants need, built once and shared by every chunk of the river
 export function makePlantKit(T) {
   const r = rng(301);
+  let banana = null, bananaMat = null;
   const shared = (g) => { g.userData.shared = true; return g; };
   const barkMat = new THREE.MeshStandardMaterial({ map: T.bark, roughness: 0.95 });
   const leafMat = addWind(new THREE.MeshStandardMaterial({ map: T.leaves, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.8 }), { height: 9, bend: 0.22, flutter: 0.04 });
@@ -205,16 +212,35 @@ export function makePlantKit(T) {
   const frondMat = addWind(new THREE.MeshStandardMaterial({ map: T.frond, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.75 }), { height: 11, bend: 0.5, flutter: 0.06 });
   const bambooMat = addWind(new THREE.MeshStandardMaterial({ color: 0x8a9a3a, roughness: 0.55 }), { height: 10, bend: 0.35 });
   const bambooLeafMat = addWind(new THREE.MeshStandardMaterial({ map: T.leaves, color: 0xd8e890, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.75 }), { height: 10, bend: 0.35, flutter: 0.05 });
-  const tree = broadleafParts(r), palm = palmParts(r), bamboo = bambooParts(r);
+  let tree = broadleafParts(r), palm = palmParts(r), bamboo = bambooParts(r);
   for (const p of [tree, palm, bamboo]) { shared(p.wood); shared(p.leaves); }
-  const g = shared(tuft(5, 0.11, 0.85, r)), rice = shared(tuft(7, 0.05, 0.75, r)), kash = shared(kashTuft(r));
+  // The Blender trees (mango, coconut palm, bamboo clump, banana) when they're loaded
+  const one = (n) => geometryByMaterial(n, "trees")[0]?.geo;
+  if (A.gltf.trees && A.tex.leaves) {
+    tree = { wood: one("mango_wood"), leaves: one("mango_leaves"), tint: [0.25, 0.25, 0.82] };
+    palm = { wood: one("palm_wood"), leaves: one("palm_leaves"), tint: [0.2, 0.15, 0.9] };
+    bamboo = { wood: one("bamboo_wood"), leaves: one("bamboo_leaves") };
+    const bark = A.tex.bark;
+    barkMat.map = bark.map; barkMat.normalMap = bark.normal; barkMat.aoMap = bark.arm; barkMat.roughnessMap = bark.arm; barkMat.roughness = 1;
+    palmTrunkMat.map = bark.map; palmTrunkMat.normalMap = bark.normal; palmTrunkMat.color.setHex(0xc8b8a0);
+    leafMat.map = A.tex.leaves; leafMat.alphaTest = 0.4; leafMat.roughness = 0.65;
+    bambooLeafMat.map = A.tex.leaves; bambooLeafMat.color.setHex(0xc8e070);
+    bambooMat.color.setHex(0x6f7f2c);
+    // Blender's own vertex colours are the second set (the first is plain white)
+    for (const g of [palm.leaves, one("banana")]) if (g && g.attributes.color_1) { g.setAttribute("color", g.attributes.color_1); g.deleteAttribute("color_1"); }
+    frondMat.map = null; frondMat.alphaTest = 0; frondMat.vertexColors = true; frondMat.color.setRGB(2.2, 2.2, 2.2);
+    bananaMat = addWind(new THREE.MeshStandardMaterial({ vertexColors: true, color: new THREE.Color(2.2, 2.2, 2.2), side: THREE.DoubleSide, roughness: 0.6 }), { height: 3, bend: 0.25, flutter: 0.04 });
+    banana = one("banana");
+  }
+  const g = shared(tuft(11, 0.038, 0.62, r)), rice = shared(tuft(7, 0.05, 0.75, r)), kash = shared(kashTuft(r));
   return {
-    grass: { geo: g, mat: grassMaterial([0.12, 0.2, 0.04], [0.42, 0.58, 0.2]) },
+    grass: { geo: g, mat: grassMaterial([0.06, 0.1, 0.025], [0.42, 0.52, 0.2]) },
     rice: { geo: rice, mat: grassMaterial([0.16, 0.24, 0.04], [0.52, 0.62, 0.18]) },
     kash: { geo: kash, mat: kashMaterial() },
-    tree: { ...tree, woodMat: barkMat, leafMat, depth: alphaDepth(T.leaves) },
-    palm: { ...palm, woodMat: palmTrunkMat, leafMat: frondMat, depth: alphaDepth(T.frond) },
-    bamboo: { ...bamboo, woodMat: bambooMat, leafMat: bambooLeafMat, depth: alphaDepth(T.leaves) },
+    tree: { ...tree, woodMat: barkMat, leafMat, depth: alphaDepth(leafMat.map) },
+    palm: { ...palm, woodMat: palmTrunkMat, leafMat: frondMat, depth: frondMat.map ? alphaDepth(T.frond) : null },
+    bamboo: { ...bamboo, woodMat: bambooMat, leafMat: bambooLeafMat, depth: alphaDepth(bambooLeafMat.map) },
+    banana: banana ? { geo: banana, mat: bananaMat } : null,
     fruit: { geo: shared(new THREE.SphereGeometry(0.16, 8, 6)), mat: new THREE.MeshStandardMaterial({ color: 0xc0271e, roughness: 0.4 }) },
   };
 }
@@ -273,7 +299,8 @@ export function buildFlowers(scene, center) {
   const pm = new THREE.InstancedMesh(petalGeo, petalMat, N);
   const sm = new THREE.InstancedMesh(stemGeo, stemMat, N);
   const cm = new THREE.InstancedMesh(centreGeo, centreMat, N);
-  const palette = [0xff6b7a, 0xe23b5a, 0xffa3c4, 0xf7d046, 0xff8a3d, 0xc65bd8];
+  // Marigolds, hibiscus, jasmine and pink periwinkle
+  const palette = [0xe8860c, 0xf0a818, 0xb8141c, 0xf2efe6, 0xd8508a, 0xe8760a];
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color();
   let i = 0;
   for (let a = 0; a < rows; a++) for (let b = 0; b < cols; b++) {

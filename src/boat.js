@@ -10,6 +10,31 @@ import { wind } from "./nature.js";
 import { human, pose } from "./people.js";
 import { rng } from "./noise.js";
 import { makeWake } from "./wake.js";
+import { A, pbr, geometryByMaterial } from "./assets.js";
+import { applyPose } from "./people.js";
+
+// Materials for the Blender boat model, by material name
+function boatMaterial(name, src) {
+  switch (name) {
+    case "planks": return pbr("planks", { side: THREE.DoubleSide, key: "hull" });
+    case "planks_light": return pbr("planks_light", { side: THREE.DoubleSide });
+    case "weave": return pbr("weave", { side: THREE.DoubleSide });
+    case "lamp_glass": return src;
+    default: { const m = src.clone(); m.side = THREE.DoubleSide; return m; }
+  }
+}
+// The Blender boat pieces (hull, canopy, engine_body, flywheel, shaft, prop, lantern) as a group
+function modelPiece(name, override = {}) {
+  const parts = A.gltf.boat ? geometryByMaterial(name, "boat") : [];
+  if (!parts.length) return null;
+  const g = new THREE.Group();
+  for (const { geo, mat, src } of parts) {
+    const m = new THREE.Mesh(geo, override[mat] || boatMaterial(mat, src));
+    m.castShadow = true; m.receiveShadow = true;
+    g.add(m);
+  }
+  return g;
+}
 
 const L = 7.6, BEAM = 1.15;
 // Hull shape at a point along its length (t: 0 stern → 1 bow)
@@ -122,14 +147,21 @@ export function mooredBoat(T, r) {
       dark: new THREE.MeshStandardMaterial({ map: T.wood, color: 0x6a5a48, roughness: 0.75, side: THREE.DoubleSide }),
       canopy: new THREE.MeshStandardMaterial({ map: matTex, side: THREE.DoubleSide, roughness: 0.9 }),
       lidMat: new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }),
+      darkPlanks: (() => { const m = pbr("planks", { side: THREE.DoubleSide, key: "dark" }).clone(); m.color.setHex(0x8a8070); return m; })(),
+      hullParts: A.gltf.boat ? geometryByMaterial("hull", "boat") : null,
     };
+    if (A.gltf.boat) mooredKit.canopy = pbr("weave", { side: THREE.DoubleSide });
   }
   const K = mooredKit;
   const group = new THREE.Group(), body = new THREE.Group();
   group.add(body);
-  const hull = new THREE.Mesh(K.hullGeo, r() < 0.5 ? K.wood : K.dark);
-  hull.castShadow = true; hull.receiveShadow = true;
-  body.add(hull, new THREE.Mesh(K.floorGeo, K.wood));
+  const model = modelPiece("hull", r() < 0.5 ? {} : { planks: K.darkPlanks });
+  if (model) body.add(model);
+  else {
+    const hull = new THREE.Mesh(K.hullGeo, r() < 0.5 ? K.wood : K.dark);
+    hull.castShadow = true; hull.receiveShadow = true;
+    body.add(hull, new THREE.Mesh(K.floorGeo, K.wood));
+  }
   if (r() < 0.7) { const c = new THREE.Mesh(K.canopyGeo, K.canopy); c.castShadow = true; body.add(c); }
   const lid = new THREE.Mesh(K.lid, K.lidMat); lid.renderOrder = 1; body.add(lid);
   group.scale.setScalar(0.85 + r() * 0.2);
@@ -144,14 +176,19 @@ export function buildBoat(scene, T) {
   const woodMat = new THREE.MeshStandardMaterial({ map: T.wood, roughness: 0.7, side: THREE.DoubleSide });
   // The hull, its floor, lid and bilge water are scaled together to make longer or wider boats
   const shell = new THREE.Group(); body.add(shell);
-  const hullMat = new THREE.MeshStandardMaterial({ map: T.wood, roughness: 0.7, side: THREE.DoubleSide });
-  const hull = new THREE.Mesh(hullGeometry(), hullMat);
-  hull.castShadow = true; hull.receiveShadow = true;
-  shell.add(hull);
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 5.4), woodMat);
-  floor.position.y = -0.12;
-  floor.receiveShadow = true;
-  shell.add(floor);
+  const hullMat = A.gltf.boat ? pbr("planks", { side: THREE.DoubleSide, key: "player" }).clone() : new THREE.MeshStandardMaterial({ map: T.wood, roughness: 0.7, side: THREE.DoubleSide });
+  const hullModel = modelPiece("hull", { planks: hullMat });
+  if (hullModel) shell.add(hullModel);
+  else {
+    const hull = new THREE.Mesh(hullGeometry(), hullMat);
+    hull.castShadow = true; hull.receiveShadow = true;
+    shell.add(hull);
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 5.4), woodMat);
+    floor.position.y = -0.12;
+    floor.receiveShadow = true;
+    shell.add(floor);
+  }
+  const plankMap = hullMat.map;
 
   // Invisible lid just under the gunwale: drawn after the boat and before the river,
   // it fills the depth buffer so the river can't draw over the inside of the hull.
@@ -177,6 +214,8 @@ export function buildBoat(scene, T) {
   const lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.26, 8), lanternMat);
   lantern.position.set(0, 1.05, 1.55);
   body.add(lantern);
+  const lanternModel = modelPiece("lantern", { lamp_glass: lanternMat });
+  if (lanternModel) { lantern.material = new THREE.MeshBasicMaterial({ visible: false }); lantern.add(lanternModel); lanternMat.color.setHex(0x3a2a14); }
   const light = new THREE.PointLight(0xffa850, 0, 22, 2);
   light.position.set(0, 1.0, 1.8);
   body.add(light);
@@ -207,6 +246,16 @@ export function buildBoat(scene, T) {
     blade.position.y = 0.13; const arm = new THREE.Group(); arm.rotation.z = (i / 3) * Math.PI * 2; arm.add(blade); blade.rotation.y = 0.5; prop.add(arm);
   }
   const propTip = new THREE.Object3D(); prop.add(propTip);
+  // Swap in the detailed Blender engine when it's loaded
+  const engModel = modelPiece("engine_body");
+  if (engModel) {
+    for (const o of [block, head, tank, pipe]) o.visible = false;
+    engine.add(engModel);
+    const grimy = new THREE.MeshStandardMaterial({ color: 0x4a4c4e, metalness: 0.8, roughness: 0.55 });
+    const fw = modelPiece("flywheel", { steel: grimy }); flywheel.geometry = new THREE.BufferGeometry(); flywheel.rotation.set(0, 0, 0); flywheel.position.x = -0.36; flywheel.add(fw);
+    const sh = modelPiece("shaft", { steel: grimy }); shaft.visible = false; shaftPivot.add(sh);
+    const pr = modelPiece("prop"); prop.children.filter((c) => c !== propTip).forEach((c) => prop.remove(c)); prop.add(pr);
+  }
   // Outboard motor (speedboat) instead of the long-tail
   const outboard = new THREE.Group(); body.add(outboard); outboard.visible = false;
   const obCase = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.55, 0.55), new THREE.MeshStandardMaterial({ color: 0x1e2226, metalness: 0.3, roughness: 0.35 }));
@@ -219,6 +268,7 @@ export function buildBoat(scene, T) {
   // Tiller handle reaching forward to the boatman
   const tiller = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.1, 6), dark);
   tiller.rotation.x = Math.PI / 2 - 0.25; tiller.position.set(0.32, 0.45, 0.62); engine.add(tiller);
+  if (engModel) tiller.visible = false;
   engine.traverse((o) => { if (o.isMesh) o.castShadow = true; });
 
   // Boatman sitting in front of the engine, hand on the tiller
@@ -256,8 +306,8 @@ export function buildBoat(scene, T) {
     len = look.len || 1; beam = look.beam || 1;
     shell.scale.set(beam, 1, len);
     // Paint or plain wood
-    if (look.gloss) { hullMat.map = null; hullMat.color.set(look.paint); hullMat.roughness = 0.28; }
-    else { hullMat.map = T.wood; hullMat.color.set(look.paint || 0xffffff); hullMat.roughness = 0.7; }
+    if (look.gloss) { hullMat.map = null; hullMat.color.set(look.paint); hullMat.roughness = 0.28; if (hullMat.roughnessMap) { hullMat.roughnessMap = null; } }
+    else { hullMat.map = A.gltf.boat ? plankMap : T.wood; hullMat.color.set(look.paint || 0xffffff); hullMat.roughness = A.gltf.boat ? 1 : 0.7; if (A.gltf.boat) hullMat.roughnessMap = hullMat.aoMap; }
     hullMat.needsUpdate = true;
     // Everything placed along the boat moves with its length
     mount.position.z = -3.05 * len; pivot.position.z = -3.1 * len;
@@ -268,14 +318,24 @@ export function buildBoat(scene, T) {
     pivot.visible = mount.visible = !ob; outboard.visible = ob;
     outboard.position.set(0, 0.35, -3.75 * len);
     // Rebuild the canopy / cabin / windscreen
-    deco.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
+    deco.traverse((o) => { if (o.isMesh && !o.geometry.userData.shared) o.geometry.dispose(); });
     deco.clear();
     const add = (geo, mat, x, y, z, rx = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.x = rx; m.castShadow = true; m.receiveShadow = true; deco.add(m); return m; };
     const canopy = { chhoi: [0.95, 2.8, 0.45, 0.1], low: [0.78, 2.0, 0.35, 0.2], long: [1.05, 4.4, 0.5, 0.15] }[look.canopy];
     if (canopy) {
       const [r, l, y, z] = canopy;
-      const g = new THREE.CylinderGeometry(r * beam, r * beam, l * len, 20, 1, true, -Math.PI / 2, Math.PI);
-      add(g, canopyMat, 0, y, z * len, -Math.PI / 2);
+      const model = modelPiece("canopy");
+      if (model) {
+        // The Blender canopy is modelled around (0, 0.45, 0.1), 0.95 m radius and 2.8 m long
+        model.position.set(0, -0.45, -0.1);
+        const wrap = new THREE.Group(); wrap.add(model);
+        wrap.scale.set((r / 0.95) * beam, r / 0.95, (l / 2.8) * len);
+        wrap.position.set(0, y, z * len);
+        deco.add(wrap);
+      } else {
+        const g = new THREE.CylinderGeometry(r * beam, r * beam, l * len, 20, 1, true, -Math.PI / 2, Math.PI);
+        add(g, canopyMat, 0, y, z * len, -Math.PI / 2);
+      }
       lantern.position.z = (z + l / 2 + 0.05) * len;
     }
     if (look.cabin) {
@@ -432,6 +492,7 @@ export function buildBoat(scene, T) {
     pose(boatman, "sit", t, 0);
     boatman.arms[0].rotation.set(0.25, 0, -0.35 - st.turn * 0.4);
     boatman.spine.rotation.z = -st.roll * 0.6 + st.turn * 0.15;
+    if (boatman.skinned) { boatman.elbows[0] = -0.9; applyPose(boatman); }
 
     lanternMat.emissiveIntensity = env.night * 3;
     light.intensity = env.night * 7;

@@ -2,7 +2,7 @@
 // muddy shallows near the banks and sky reflections from the environment map.
 // The water surface travels with the boat: fine squares close by, growing toward the horizon.
 import * as THREE from "three";
-import { riverHalfWidth } from "./world.js";
+import { riverHalfWidth, heightAt } from "./world.js";
 import { addCloudShadow } from "./fx.js";
 
 const FINE = 1.6, FINE_HALF = 150, FAR = 2700, GROW = 1.14;
@@ -59,7 +59,32 @@ export function buildWater(T) {
     uNormal: { value: T.waterNormal }, uDetail: { value: 0.35 }, uLight: { value: 1 },
     uWidth: { value: wtex }, uWidthZ0: { value: 0 },
     uRefl: { value: null }, uReflMat: { value: new THREE.Matrix4() }, uReflAmt: { value: 0 },
+    uDepth: { value: null }, uDepthO: { value: new THREE.Vector2(1e9, 1e9) }, uDepthOn: { value: 0 },
   };
+  // Real water depth around the boat: the river bed height sampled into a 192² texture (2 m a texel),
+  // filled a few rows per frame into a back buffer and swapped in when complete.
+  const DN = 192, DS = 2;
+  const depthBufs = [0, 1].map(() => {
+    const d = new Uint8Array(DN * DN);
+    const t = new THREE.DataTexture(d, DN, DN, THREE.RedFormat, THREE.UnsignedByteType);
+    t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true;
+    return { d, t };
+  });
+  uniforms.uDepth.value = depthBufs[0].t;
+  let depthJob = null, front = 0, dcx = NaN, dcz = NaN;
+  function depthStep(rows) {
+    const J = depthJob, d = J.buf.d;
+    for (let n = 0; n < rows && J.row < DN; n++, J.row++) {
+      const z = J.oz + J.row * DS;
+      for (let i = 0; i < DN; i++) d[J.row * DN + i] = Math.max(0, Math.min(255, Math.round(((heightAt(J.ox + i * DS, z) + 8) / 10) * 255)));
+    }
+    if (J.row >= DN) {
+      J.buf.t.needsUpdate = true;
+      front = 1 - front;
+      uniforms.uDepth.value = J.buf.t; uniforms.uDepthO.value.set(J.ox, J.oz); uniforms.uDepthOn.value = 1;
+      depthJob = null;
+    }
+  }
   let wz0 = NaN;
   function refreshWidth(z) {
     wz0 = Math.round((z - (WTEX * WSTEP) / 2) / WSTEP) * WSTEP;
@@ -114,6 +139,7 @@ export function buildWater(T) {
       .replace("#include <common>", `#include <common>
         uniform float uTime; uniform float uRain; uniform float uFlow; uniform sampler2D uNormal; uniform float uDetail; uniform float uAmp;
         uniform sampler2D uRefl; uniform mat4 uReflMat; uniform float uReflAmt;
+        uniform sampler2D uDepth; uniform vec2 uDepthO; uniform float uDepthOn;
         varying vec3 vWPos; varying float vEdge; varying float vCrest; varying vec3 vWaveN;
         float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         // Expanding rain rings: gradient added to the surface normal
@@ -145,12 +171,22 @@ export function buildWater(T) {
         vec3 vB = normalize((viewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz);
         normal = normalize(normal - vT * slope.x - vB * slope.y);`)
       .replace("#include <color_fragment>", `#include <color_fragment>
-        // Muddy, lighter water in the shallows; foam where water meets the bank and on storm crests
-        float shallow = smoothstep(0.55, 1.0, vEdge);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.19, 0.11), shallow * 0.75);
+        // Water wDepth: from the river-bed texture near the boat, else estimated from the distance to the bank
+        vec2 duv = ((vWPos.xz - uDepthO) / ${DS.toFixed(1)} + 0.5) / ${DN.toFixed(1)};
+        float inTex = uDepthOn * smoothstep(0.0, 0.06, min(min(duv.x, duv.y), min(1.0 - duv.x, 1.0 - duv.y)));
+        float bed = texture2D(uDepth, clamp(duv, 0.0, 1.0)).r * 10.0 - 8.0;
+        float wDepth = mix(max(0.0, (1.0 - vEdge) * 4.5), max(0.0, vWPos.y * 0.3 - bed), inTex);
+        // Turbid river water: deep green-brown, silty and lighter where it's shallow
+        float shallow = exp(-wDepth * 0.75);
+        vec3 silt = vec3(0.15, 0.13, 0.065), mid = vec3(0.045, 0.07, 0.045);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mid, smoothstep(5.0, 1.5, wDepth) * 0.6);
+        diffuseColor.rgb = mix(diffuseColor.rgb, silt, shallow * 0.85);
         float n = texture2D(uNormal, vWPos.xz * 0.11 + uTime * 0.01).x;
-        float foam = smoothstep(0.93, 1.0, vEdge + n * 0.05) + smoothstep(0.55, 0.95, vCrest + n * 0.4) * smoothstep(0.45, 0.8, uAmp);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75), clamp(foam, 0.0, 1.0) * 0.6);`)
+        // Foam: a broken line at the water's edge, little waves washing in toward the shore, and storm crests
+        float edgeFoam = smoothstep(0.12, 0.0, wDepth + (n - 0.5) * 0.12) * (0.4 + 0.6 * n);
+        float wash = smoothstep(0.8, 0.97, sin(wDepth * 26.0 - uTime * 2.4 + n * 3.0)) * smoothstep(0.45, 0.05, wDepth) * n;
+        float foam = edgeFoam + wash * 0.4 + smoothstep(0.55, 0.95, vCrest + n * 0.4) * smoothstep(0.45, 0.8, uAmp);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.7, 0.72, 0.68), clamp(foam, 0.0, 1.0) * 0.5);`)
       .replace("#include <opaque_fragment>", `
         // Mirror reflection of the banks, trees, boats and sky, broken up by the waves
         if (uReflAmt > 0.0) {
@@ -158,7 +194,7 @@ export function buildWater(T) {
           vec2 ruv = rc.xy / rc.w + vWaveN.xz * 0.06 + slope * 0.05;
           vec3 refl = texture2D(uRefl, clamp(ruv, 0.001, 0.999)).rgb;
           float fres = 0.02 + 0.98 * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 5.0);
-          float k = clamp(fres * 1.15, 0.0, 0.95) * uReflAmt * (1.0 - smoothstep(0.85, 1.0, vEdge) * 0.6);
+          float k = clamp(fres * 1.15, 0.0, 0.95) * uReflAmt * (1.0 - clamp(foam, 0.0, 1.0) * 0.7);
           outgoingLight = mix(outgoingLight, refl * 0.92, k);
         }
         #include <opaque_fragment>`)
@@ -174,6 +210,12 @@ export function buildWater(T) {
   mesh.userData.follow = (p) => {
     mesh.position.set(Math.round(p.x / FINE) * FINE, 0, Math.round(p.z / FINE) * FINE);
     if (!(Math.abs(p.z - (wz0 + (WTEX * WSTEP) / 2)) < (WTEX * WSTEP) / 2 - FAR - 200)) refreshWidth(p.z);
+    if (!depthJob && !(Math.hypot(p.x - dcx, p.z - dcz) < 60)) {
+      dcx = p.x; dcz = p.z;
+      depthJob = { ox: Math.round(p.x / DS) * DS - (DN * DS) / 2, oz: Math.round(p.z / DS) * DS - (DN * DS) / 2, row: 0, buf: depthBufs[1 - front] };
+      if (uniforms.uDepthOn.value === 0) depthStep(DN); // the first one at once
+    }
+    if (depthJob) depthStep(14);
   };
   return mesh;
 }

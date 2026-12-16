@@ -5,6 +5,7 @@
 // Everything is generated from z (and x), so the same place always looks the same.
 import * as THREE from "three";
 import { addCloudShadow } from "./fx.js";
+import { A } from "./assets.js";
 import { fbm, smoothstep, lerp, clamp } from "./noise.js";
 
 export const WATER_Y = 0;
@@ -265,37 +266,79 @@ export const TERRAIN_COLS = 2 * (COLS_IN + COLS_BANK + COLS_OUT) - 1;
 const HALF_COLS = COLS_IN + COLS_BANK + COLS_OUT;
 
 export function terrainMaterial(T) {
-  const mat = new THREE.MeshStandardMaterial({ map: T.grass, vertexColors: true, roughness: 0.92, metalness: 0 });
-  const uniforms = { uMud: { value: T.mud }, uWet: { value: 0 }, uTime: { value: 0 } };
+  // With the Blender-baked texture sets: grass, mud and sand, each with albedo, normal and
+  // AO/roughness, blended by the splat weights. Two scales of the same texture are mixed so the
+  // repeats don't show in the distance. Without them, the old painted textures.
+  const S = A.tex;
+  const pbrOn = !!(S.grass && S.grass.map && S.mud && S.sand);
+  const mat = new THREE.MeshStandardMaterial({ map: pbrOn ? S.grass.map : T.grass, vertexColors: true, roughness: 0.92, metalness: 0 });
+  if (pbrOn) { mat.normalMap = S.grass.normal; mat.normalScale.set(1.2, 1.2); }
+  const uniforms = {
+    uMud: { value: pbrOn ? S.mud.map : T.mud }, uWet: { value: 0 }, uTime: { value: 0 },
+    uMudN: { value: S.mud?.normal || null }, uMudR: { value: S.mud?.arm || null },
+    uSandA: { value: S.sand?.map || null }, uSandN: { value: S.sand?.normal || null }, uSandR: { value: S.sand?.arm || null },
+    uGrassR: { value: S.grass?.arm || null },
+  };
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = sh.vertexShader
       .replace("#include <common>", "#include <common>\nattribute vec3 aSplat;\nvarying vec3 vSplat;\nvarying vec3 vWPos;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvSplat = aSplat;\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;");
     sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform sampler2D uMud;\nuniform float uWet;\nuniform float uTime;\nvarying vec3 vSplat;\nvarying vec3 vWPos;")
+      .replace("#include <common>", `#include <common>
+        uniform sampler2D uMud; uniform float uWet; uniform float uTime;
+        uniform sampler2D uMudN; uniform sampler2D uMudR; uniform sampler2D uSandA; uniform sampler2D uSandN; uniform sampler2D uSandR; uniform sampler2D uGrassR;
+        varying vec3 vSplat; varying vec3 vWPos;
+        float tAO = 1.0, tRough = 0.9;
+        // Sample a tiling texture at two scales and blend by distance-independent noise, to hide repeats
+        vec4 tex2(sampler2D t, vec2 uv) { return mix(texture2D(t, uv), texture2D(t, uv * 0.31 + 0.17), 0.38); }`)
       .replace("#include <map_fragment>", `
-        vec4 grassC = texture2D(map, vMapUv);
-        vec4 mudC = texture2D(uMud, vMapUv * 0.8);
+        ${pbrOn ? `
+        vec2 tuv = vWPos.xz / 3.2;
+        vec3 grassC = tex2(map, tuv).rgb;
+        vec3 mudC = tex2(uMud, tuv * 0.9).rgb;
+        vec3 sandC = tex2(uSandA, tuv * 0.8).rgb;
+        vec3 gR = tex2(uGrassR, tuv).rgb, mR = tex2(uMudR, tuv * 0.9).rgb, sR = tex2(uSandR, tuv * 0.8).rgb;
+        ` : `
+        vec3 grassC = texture2D(map, vMapUv).rgb;
+        vec3 mudC = texture2D(uMud, vMapUv * 0.8).rgb;
+        vec3 sandC = vec3(0.8, 0.72, 0.55) * (0.78 + 0.45 * mudC.r);
+        vec3 gR = vec3(1.0, 0.9, 0.0), mR = gR, sR = gR;
+        `}
         // Paddy: young rice, striped rows, slightly yellow-green
         float rows = 0.5 + 0.5 * sin(vWPos.x * 3.1);
-        vec3 paddy = mix(vec3(0.33, 0.47, 0.13), vec3(0.52, 0.6, 0.2), rows * 0.5 + 0.25);
+        vec3 paddy = mix(vec3(0.16, 0.26, 0.05), vec3(0.3, 0.38, 0.09), rows * 0.5 + 0.25);
         // Plot borders (ails) every 28 × 22 m
         vec2 cell = abs(fract(vWPos.xz / vec2(28.0, 22.0)) - 0.5);
         float ail = smoothstep(0.47, 0.49, max(cell.x, cell.y));
-        vec3 field = mix(paddy * (0.85 + 0.3 * grassC.g), mudC.rgb * 0.9, ail);
-        vec3 c = mix(grassC.rgb, field, vSplat.y);
-        c = mix(c, mudC.rgb, vSplat.x);
-        vec3 sand = vec3(0.8, 0.72, 0.55) * (0.78 + 0.45 * mudC.r);
-        c = mix(c, sand, vSplat.z);
+        vec3 field = mix(mix(paddy, mudC * 0.8, 0.35) * (0.85 + 0.6 * grassC.g), mudC, ail);
+        vec3 c = mix(grassC, field, vSplat.y);
+        c = mix(c, mudC, vSplat.x);
+        c = mix(c, sandC, vSplat.z);
+        vec3 arm = mix(mix(mix(gR, mR, vSplat.y * 0.5), mR, vSplat.x), sR, vSplat.z);
+        tAO = arm.r; tRough = arm.g;
         // A thin wet, foamy line where the land meets the water
         float edge = smoothstep(0.35, 0.05, abs(vWPos.y - 0.05 - 0.08 * sin(uTime * 1.3 + vWPos.x * 0.4 + vWPos.z * 0.3)));
-        c = mix(c * mix(1.0, 0.7, smoothstep(0.6, -0.1, vWPos.y)), vec3(0.82, 0.84, 0.8), edge * 0.35 * (vSplat.x + vSplat.z));
-        diffuseColor.rgb *= c;
+        c = mix(c * mix(1.0, 0.55, smoothstep(0.6, -0.1, vWPos.y)), vec3(0.6, 0.6, 0.56), edge * 0.12 * (vSplat.x + vSplat.z));
+        diffuseColor.rgb *= c * ${pbrOn ? "1.15" : "1.0"};
         // Wet ground is darker
         diffuseColor.rgb *= mix(1.0, 0.62, uWet * (0.6 + 0.4 * max(vSplat.x, vSplat.z)));
       `)
-      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.32, uWet * (0.5 + 0.5 * vSplat.x));");
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+        roughnessFactor = ${pbrOn ? "tRough" : "roughnessFactor"};
+        roughnessFactor = mix(roughnessFactor, 0.3, uWet * (0.5 + 0.5 * vSplat.x));`)
+      .replace("#include <aomap_fragment>", `#include <aomap_fragment>
+        reflectedLight.indirectDiffuse *= mix(1.0, tAO, 0.8);`);
+    if (pbrOn) sh.fragmentShader = sh.fragmentShader.replace("#include <normal_fragment_maps>", `
+      {
+        vec2 tuv = vWPos.xz / 3.2;
+        vec3 nG = tex2(normalMap, tuv).xyz * 2.0 - 1.0;
+        vec3 nM = tex2(uMudN, tuv * 0.9).xyz * 2.0 - 1.0;
+        vec3 nS = tex2(uSandN, tuv * 0.8).xyz * 2.0 - 1.0;
+        vec3 mapN = normalize(mix(mix(mix(nG, nM, vSplat.y * 0.5), nM, vSplat.x), nS, vSplat.z));
+        mapN.xy *= normalScale;
+        normal = normalize(tbn * mapN);
+      }`);
   };
   addCloudShadow(mat);
   return { mat, uniforms };
