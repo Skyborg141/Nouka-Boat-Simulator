@@ -32,10 +32,14 @@ export function createAudio() {
     if (ctx) { if (ctx.state === "suspended") ctx.resume(); return; }
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     master = ctx.createGain(); master.gain.value = on ? 0.8 : 0;
-    master.connect(ctx.destination);
+    // A limiter, so close gunfire and explosions punch without distorting
+    const lim = ctx.createDynamicsCompressor();
+    lim.threshold.value = -8; lim.knee.value = 6; lim.ratio.value = 8; lim.attack.value = 0.002; lim.release.value = 0.15;
+    master.connect(lim).connect(ctx.destination);
     world = ctx.createGain(); world.gain.value = worldOn ? 1 : 0;
     world.connect(master);
     noiseBuf = noise(3); brownBuf = noise(4, true);
+    makeRiverVerb();
     g.rain = loop(noiseBuf, "bandpass", 2400, 0.5);
     g.rainLow = loop(brownBuf, "lowpass", 600);
     g.wind = loop(brownBuf, "lowpass", 380, 1.2);
@@ -77,6 +81,113 @@ export function createAudio() {
     g.siren = { gain: sg };
   }
 
+  // ---- Rifle fire ----
+  // Outdoor acoustics of a wide river: a diffuse tail plus slap-back echoes off the two banks
+  let verbIn = null, clipper = null;
+  function makeRiverVerb() {
+    const sr = ctx.sampleRate, len = 2.8, n = Math.floor(sr * len);
+    const ir = ctx.createBuffer(2, n, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      for (let i = 0; i < n; i++) {
+        const x = i / n;
+        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - x, 3.4) * 0.35 * Math.min(1, i / (sr * 0.015));
+      }
+      // Echoes from the near and far bank (slightly different per ear)
+      for (const [at, amp] of [[0.29 + ch * 0.02, 0.9], [0.71 - ch * 0.03, 0.55], [1.2 + ch * 0.05, 0.25]]) {
+        const i0 = Math.floor(at * sr), w = Math.floor(sr * 0.05);
+        for (let j = 0; j < w; j++) d[i0 + j] += (Math.random() * 2 - 1) * amp * Math.exp(-j / (sr * 0.012));
+      }
+    }
+    const conv = ctx.createConvolver(); conv.buffer = ir;
+    const dull = ctx.createBiquadFilter(); dull.type = "lowpass"; dull.frequency.value = 2200;
+    verbIn = ctx.createGain(); verbIn.gain.value = 0.9;
+    verbIn.connect(conv).connect(dull).connect(world);
+    // Soft clipping gives the blast its gritty, overdriven edge
+    clipper = ctx.createWaveShaper();
+    const curve = new Float32Array(1024);
+    for (let i = 0; i < 1024; i++) { const x = (i / 1023) * 2 - 1; curve[i] = Math.tanh(x * 2.6) / Math.tanh(2.6); }
+    clipper.curve = curve; clipper.oversample = "2x";
+  }
+  function env(node, t, peak, attack, decay) {
+    node.gain.setValueAtTime(0.0001, t);
+    node.gain.exponentialRampToValueAtTime(peak, t + attack);
+    node.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+  }
+  // vol: 1 close by, falling with distance (vol = 1 / (1 + metres / 50))
+  function rifle(vol) {
+    const t = ctx.currentTime + 0.002;
+    const metres = Math.max(0, (1 / Math.max(vol, 0.03) - 1) * 50);
+    // One shot through: clipper → air absorption (far shots lose their crack) → dry + echo
+    const bus = ctx.createGain(); bus.gain.value = 1;
+    const air = ctx.createBiquadFilter(); air.type = "lowpass"; air.frequency.value = 15000 / (1 + metres / 30); air.Q.value = 0.5;
+    const dry = ctx.createGain(); dry.gain.value = Math.min(1.25, vol * 1.3);
+    const wet = ctx.createGain(); wet.gain.value = 0.7 * Math.sqrt(vol);  // the echo fades slower than the direct sound
+    const sh = ctx.createWaveShaper(); sh.curve = clipper.curve; sh.oversample = "2x";
+    // Air soaks up the highs over distance: two filters for a steeper roll-off
+    const air2 = ctx.createBiquadFilter(); air2.type = "lowpass"; air2.frequency.value = air.frequency.value * 1.3; air2.Q.value = 0.5;
+    bus.connect(sh).connect(air2).connect(air);
+    air.connect(dry).connect(world);
+    air.connect(wet).connect(verbIn);
+    const src = (buf, off = Math.random() * 1.5) => { const s = ctx.createBufferSource(); s.buffer = buf; s.start(t, off); s.stop(t + 0.5); return s; };
+    // A Kar98k-style bolt-action: the big 7.92 mm round gives a heavy, deep report
+    // 1. The supersonic crack: a few milliseconds of bright, hard noise
+    { const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 1900;
+      const gg = ctx.createGain(); env(gg, t, 1.8, 0.0004, 0.016);
+      src(noiseBuf).connect(hp).connect(gg).connect(bus); }
+    // 2. The muzzle blast: broadband noise whose top end collapses, longer and lower than a small rifle
+    { const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 0.9;
+      lp.frequency.setValueAtTime(4600, t); lp.frequency.exponentialRampToValueAtTime(110, t + 0.18);
+      const gg = ctx.createGain(); env(gg, t, 1.7, 0.001, 0.42);
+      src(noiseBuf).connect(lp).connect(gg).connect(bus); }
+    // 3. The chest thump: a deep pressure wave dropping in pitch
+    { const o = ctx.createOscillator(); o.type = "sine";
+      o.frequency.setValueAtTime(92, t); o.frequency.exponentialRampToValueAtTime(28, t + 0.26);
+      const gg = ctx.createGain(); env(gg, t, 1.35, 0.002, 0.4);
+      o.connect(gg).connect(bus); o.start(t); o.stop(t + 0.5); }
+    // 4. The rifle's "bark": a low-mid body
+    { const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 430 + Math.random() * 120; bp.Q.value = 1.2;
+      const gg = ctx.createGain(); env(gg, t, 1.0, 0.001, 0.11);
+      src(brownBuf).connect(bp).connect(gg).connect(bus); }
+    // 5. Working the bolt (only heard nearby): up, back, the case flies out, forward, down
+    if (vol > 0.5) {
+      const mech = ctx.createGain(); mech.gain.value = Math.min(1, vol) * 0.9;
+      const mechAir = ctx.createBiquadFilter(); mechAir.type = "lowpass"; mechAir.frequency.value = air.frequency.value;
+      mech.connect(mechAir).connect(world);
+      const mw = ctx.createGain(); mw.gain.value = 0.12; mechAir.connect(mw).connect(verbIn);
+      const t0 = t + 0.6 + Math.random() * 0.25;
+      // a metallic click or clack: filtered noise snap plus a short ring
+      const clack = (at, f, q, dur, g, ring = 0) => {
+        const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = f; bp.Q.value = q;
+        const gg = ctx.createGain(); env(gg, at, g, 0.0006, dur);
+        const sN = ctx.createBufferSource(); sN.buffer = noiseBuf; sN.connect(bp).connect(gg).connect(mech); sN.start(at, Math.random() * 2); sN.stop(at + dur + 0.05);
+        if (ring) { const o = ctx.createOscillator(); o.type = "triangle"; o.frequency.value = ring;
+          const rg = ctx.createGain(); env(rg, at, g * 0.25, 0.0008, dur * 1.6); o.connect(rg).connect(mech); o.start(at); o.stop(at + dur * 2 + 0.05); }
+      };
+      // steel sliding on steel
+      const scrape = (at, dur, f0, f1, g) => {
+        const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = 3;
+        bp.frequency.setValueAtTime(f0, at); bp.frequency.exponentialRampToValueAtTime(f1, at + dur);
+        const gg = ctx.createGain(); gg.gain.setValueAtTime(0.0001, at); gg.gain.exponentialRampToValueAtTime(g, at + dur * 0.3); gg.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+        const sN = ctx.createBufferSource(); sN.buffer = noiseBuf; sN.connect(bp).connect(gg).connect(mech); sN.start(at, Math.random() * 2); sN.stop(at + dur + 0.05);
+      };
+      // an empty brass case: a bright ring, then a smaller bounce
+      const ping = (at, g) => {
+        for (const [f, k] of [[4100, 1], [6350, 0.6], [8900, 0.3]]) {
+          const o = ctx.createOscillator(); o.type = "sine"; o.frequency.value = f * (0.97 + Math.random() * 0.06);
+          const gg = ctx.createGain(); env(gg, at, g * k, 0.0005, 0.14); o.connect(gg).connect(mech); o.start(at); o.stop(at + 0.2);
+        }
+      };
+      clack(t0, 2500, 7, 0.018, 0.5, 1850);              // bolt handle up
+      scrape(t0 + 0.05, 0.11, 1500, 3200, 0.22);           // pulled back
+      clack(t0 + 0.16, 1300, 4, 0.03, 0.75, 640);          // hits the stop
+      ping(t0 + 0.24, 0.07); ping(t0 + 0.37, 0.035);       // the case pings out and bounces
+      scrape(t0 + 0.42, 0.1, 3000, 1500, 0.2);             // pushed forward
+      clack(t0 + 0.52, 1000, 3.5, 0.035, 0.85, 520);       // chambers the next round
+      clack(t0 + 0.6, 2100, 6, 0.02, 0.6, 1500);           // handle down, locked
+    }
+  }
+
   // One-off sound effects for the game: gunfire, explosions, bites, coins…
   function burst(dur, type, freq, q, vol, at = 0, buf = noiseBuf) {
     const t = ctx.currentTime + at;
@@ -97,7 +208,7 @@ export function createAudio() {
     if (!ctx || !on || vol < 0.02) return;
     vol = Math.min(vol, 1.2);
     switch (kind) {
-      case "shot": burst(0.35, "highpass", 700, 0.5, 0.9 * vol); burst(0.18, "lowpass", 300, 1, 1.0 * vol, 0, brownBuf); break;
+      case "shot": rifle(vol); break;
       case "whiz": { const f = burst(0.22, "bandpass", 3200, 4, 0.5 * vol); f.frequency.exponentialRampToValueAtTime(900, ctx.currentTime + 0.22); break; }
       case "boom": { const f = burst(1.8, "lowpass", 900, 0.7, 1.6 * vol, 0, brownBuf); f.frequency.exponentialRampToValueAtTime(90, ctx.currentTime + 1.6); tone(70, 0.9, "sine", 0.7 * vol, 0, 28); burst(0.9, "bandpass", 700, 0.6, 0.35 * vol, 0.05); break; }
       case "splash": burst(0.5, "lowpass", 1100, 0.8, 0.5 * vol); break;
