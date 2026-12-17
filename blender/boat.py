@@ -39,6 +39,7 @@ M = {
     "brass": material("brass", (0.6, 0.42, 0.15), 0.3, 1.0),
     "glass": material("lamp_glass", (0.9, 0.75, 0.45), 0.05),
     "rope": material("rope", (0.3, 0.24, 0.13), 0.95),
+    "stem": material("stem_wood", (0.042, 0.027, 0.016), 0.92),
 }
 
 # ---------------------------------------------------------------- Hull: 7 overlapping strakes a side
@@ -60,7 +61,7 @@ for side in (-1, 1):
                 x, y, z = sec(st, a)
                 # clinker: each strake sits a hair proud of the one below
                 n = Vector((math.sin(a), -math.cos(a), 0)).normalized() if abs(a) > 1e-4 else Vector((0, -1, 0))
-                off = 0.004 * k
+                off = 0.004 * k * min(1.0, math.sin(math.pi * t) / 0.35)
                 row.append(bm.verts.new(G(x + n.x * off, y + n.y * off, z)))
             grid.append(row)
         for i in range(NS):
@@ -92,6 +93,39 @@ def tube_along(name, pts, r, mat, seg=8, close=False):
     ob = mesh_from_bmesh(name, bm, mat)
     shade_smooth(ob)
     return ob
+
+# Stem and stern deadwood: where the two sides converge at each end, a solid timber fills the hull
+# section, so there is never a slit of light between the port and starboard planks.
+def end_fill(t0, t1, n=10, hw=0.075):
+    """A slim stem/stern timber on the centre line (hw = its half-thickness), following the hull's
+    shape from the keel to the gunwale, so the seam where the sides meet is always closed."""
+    bm = bmesh.new()
+    rings = []
+    for i in range(n + 1):
+        t = t0 + (t1 - t0) * i / n
+        st = station(t)
+        # rise smoothly out of the floor at the inboard end, so there's no blunt wall facing the crew
+        inboard = (i / n) if t0 > 0.5 else (1 - i / n)
+        rise = min(1.0, inboard / 0.45) ** 0.8
+        ring = []
+        for j in range(17):
+            a = -math.pi / 2 + math.pi * j / 16
+            x, y, z = sec(st, a)
+            y = st["bottom"] + (y - st["bottom"]) * max(rise, 0.04)
+            ring.append(bm.verts.new(G(max(-hw, min(hw, x * 0.985)), y + 0.006, z)))
+        rings.append(ring)
+    m = len(rings[0])
+    for i in range(n):
+        for j in range(m):  # the U of the section, closed across the top
+            j2 = (j + 1) % m
+            bm.faces.new((rings[i][j], rings[i][j2], rings[i + 1][j2], rings[i + 1][j]))
+    bm.faces.new(rings[0]); bm.faces.new(list(reversed(rings[-1])))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    ob = mesh_from_bmesh("deadwood", bm, M["stem"])
+    box_uv(ob, 0.6)
+    return ob
+hull_parts.append(end_fill(0.9, 1.0))     # stem at the bow
+hull_parts.append(end_fill(0.0, 0.08))    # stern post
 
 # Gunwale rails, keel, stem and stern posts
 for side in (-1, 1):
