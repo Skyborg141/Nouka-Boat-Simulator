@@ -295,7 +295,7 @@ export function buildBoat(scene, T) {
   // ---- State ----
   const z0 = 18;
   const st = { x: riverX(z0) - 6, z: z0, heading: 0, speed: 0, turn: 0, roll: 0, pitch: 0, y: 0, rpm: 0.25, bilge: 0, slosh: { x: 0, z: 0, vx: 0, vz: 0 }, lastPitch: 0,
-    hull: 100, maxHull: 100, dead: false, sink: 0, ext: { x: 0, z: 0 }, spin: 0, hitT: 0 };
+    hull: 100, maxHull: 100, dead: false, sink: 0, ext: { x: 0, z: 0 }, spin: 0, hitT: 0, heel: 0, drift: { x: 0, z: 0 } };
   // The boat you're sailing: its numbers and its look (see game/data.js)
   let spec = { speed: 8.5, accel: 1, handling: 1, hull: 100, armor: 0, look: {} };
   let len = 1, beam = 1;
@@ -402,7 +402,8 @@ export function buildBoat(scene, T) {
   // Something shoves the boat (explosions, tornado winds)
   function push(vx, vz, spin = 0) { st.ext.x += vx; st.ext.z += vz; st.spin += spin; }
   function reset(x, z, heading = 0) {
-    Object.assign(st, { x, z, heading, speed: 0, turn: 0, roll: 0, pitch: 0, rpm: 0.25, bilge: 0, hull: spec.hull, maxHull: spec.hull, dead: false, sink: 0, spin: 0, hitT: 0 });
+    Object.assign(st, { x, z, heading, speed: 0, turn: 0, roll: 0, pitch: 0, rpm: 0.25, bilge: 0, hull: spec.hull, maxHull: spec.hull, dead: false, sink: 0, spin: 0, hitT: 0, heel: 0 });
+    st.drift.x = st.drift.z = 0;
     st.ext.x = st.ext.z = 0; st.y = 0;
     wake.clear();
     for (const p of [spray, smoke]) { p.life.fill(-1); p.alpha.fill(0); p.commit(); }
@@ -427,6 +428,21 @@ export function buildBoat(scene, T) {
     const current = 0.35 + env.wind * 0.5;
     st.x += (fwd.x * st.speed + dir.x * current + wind.uWindDir.value.x * env.wind * 0.6) * dt;
     st.z += (fwd.z * st.speed + dir.z * current + wind.uWindDir.value.y * env.wind * 0.6) * dt;
+    // ---- Wind pressure from gusts and tornadoes ----
+    // The wind pushes on the hull and canopy: the boat drifts with it (bigger, heavier boats less),
+    // the bow swings off downwind, a headwind slows her and a side wind heels her over.
+    const G = env.gust || { x: 0, z: 0, speed: 0 };
+    const lk = spec.look || {};
+    const windage = (lk.canopy || lk.cabin ? 1.25 : 0.9) / Math.sqrt(len * beam);
+    const dk = 0.115 * windage;
+    st.drift.x += (G.x * dk - st.drift.x) * Math.min(1, dt * 0.9);
+    st.drift.z += (G.z * dk - st.drift.z) * Math.min(1, dt * 0.9);
+    st.x += st.drift.x * dt; st.z += st.drift.z * dt;
+    const side = G.x * fwd.z - G.z * fwd.x;          // wind across the boat (+ from port)
+    const head = -(G.x * fwd.x + G.z * fwd.z);       // wind on the bow
+    st.heading += side * 0.0024 * windage * dt * (st.dead ? 0 : 1) * Math.min(1, G.speed / 10);
+    if (head > 0) st.speed -= Math.sign(st.speed) * Math.min(Math.abs(st.speed), head * head * 0.0009 * windage * dt * 10);
+    st.heel += (Math.max(-0.38, Math.min(0.38, side * 0.0075 * windage)) + Math.sin(t * 6.3) * Math.min(0.06, G.speed * 0.0012) - st.heel) * Math.min(1, dt * 2.5);
     // Shoves from explosions and tornado winds fade away
     st.x += st.ext.x * dt; st.z += st.ext.z * dt;
     const fade = Math.exp(-dt * 1.4);
@@ -466,7 +482,7 @@ export function buildBoat(scene, T) {
     st.y += (hC - 0.05 - st.y) * Math.min(1, dt * 4);
     const pitch = Math.atan2(hS - hB, 6) * 0.8, roll = Math.atan2(hP - hR, 2) * 0.6 - st.turn * Math.abs(st.speed) * 0.02;
     st.pitch += (pitch - st.pitch) * Math.min(1, dt * 3);
-    st.roll += (roll + Math.sin(t * 1.3) * 0.015 * (0.3 + A) - st.roll) * Math.min(1, dt * 3);
+    st.roll += (roll + st.heel + Math.sin(t * 1.3) * 0.015 * (0.3 + A) - st.roll) * Math.min(1, dt * 3);
     const pitchRate = (st.pitch - st.lastPitch) / Math.max(dt, 1e-4); st.lastPitch = st.pitch;
 
     // Sinking: the hull fills, the bow rises and she goes down
@@ -524,7 +540,8 @@ export function buildBoat(scene, T) {
     // ---- Spray off the bow: from speed into waves, and big bursts when the bow slams down ----
     const rough = A * (0.08 + Math.min(Math.abs(st.speed), 9) / 9);
     const slam = Math.max(0, -pitchRate) * A * 4;
-    sprayT += dt * (rough * 40 + slam * 120 + (A > 0.9 ? 3 : 0));
+    const gale = Math.max(0, ((env.gust && env.gust.speed) || 0) - 15);
+    sprayT += dt * (rough * 40 + slam * 120 + (A > 0.9 ? 3 : 0) + gale * 2.5);
     let intake = 0;
     while (sprayT > 1) {
       sprayT -= 1;
@@ -540,6 +557,8 @@ export function buildBoat(scene, T) {
       if (spray.life[i] < 0) continue;
       spray.age[i] += dt;
       spray.vel[i * 3 + 1] -= 9.8 * dt;
+      // Wind tears the spray away downwind
+      if (env.gust) { spray.vel[i * 3] += (env.gust.x - spray.vel[i * 3]) * dt * 0.9; spray.vel[i * 3 + 2] += (env.gust.z - spray.vel[i * 3 + 2]) * dt * 0.9; }
       for (let a = 0; a < 3; a++) spray.pos[i * 3 + a] += spray.vel[i * 3 + a] * dt;
       const k = spray.age[i] / spray.life[i];
       if (k >= 1 || spray.pos[i * 3 + 1] < waveHeight(spray.pos[i * 3], spray.pos[i * 3 + 2], t, A) - 0.05) { spray.life[i] = -1; spray.alpha[i] = 0; continue; }

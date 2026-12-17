@@ -14,7 +14,7 @@ const vert = `
 const frag = `
   uniform vec3 uSun; uniform vec3 uMoon; uniform float uTime;
   uniform float uDay; uniform float uDusk; uniform float uCloud; uniform float uCloudDark;
-  uniform float uOvercast; uniform float uHaze; uniform vec3 uFogColor; uniform float uFlash; uniform vec2 uWind;
+  uniform float uOvercast; uniform float uHaze; uniform vec3 uFogColor; uniform float uFlash; uniform vec2 uWind; uniform float uRain; uniform float uMirror;
   precision highp sampler3D;
   uniform sampler3D uNoise;
   varying vec3 vDir;
@@ -44,9 +44,11 @@ const frag = `
   vec4 marchClouds(vec3 d, vec3 sunDir, vec3 sunCol, vec3 ambTop, vec3 ambBot, float cover) {
     float dy = d.y + 0.035; // the earth curves away: the layer reaches the horizon at a distance
     float t0 = CB / dy, t1 = CT / dy;
-    float len = min(t1 - t0, 9000.0);
+    // Short enough steps that far, thin clouds come out smooth rather than grainy
+    float len = min(t1 - t0, 4800.0);
     float stepL = len / float(CLOUD_STEPS);
-    float jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453 + uTime * 0.0);
+    // Interleaved gradient noise: an even dither instead of white noise, so the clouds don't look grainy
+    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     float t = t0 + stepL * jit;
     vec3 acc = vec3(0.0); float T = 1.0;
     float mu = dot(d, sunDir);
@@ -54,7 +56,8 @@ const frag = `
     for (int i = 0; i < CLOUD_STEPS; i++) {
       vec3 p = d * t;
       p.y = t * dy;
-      float den = cloudDensity(p, cover, true);
+      // Fine erosion only up close: far away it is smaller than a step and turns into grain
+      float den = cloudDensity(p, cover, t < 9000.0);
       if (den > 0.003) {
         // Light reaching this point from the sun: a few steps toward it
         float od = 0.0;
@@ -103,11 +106,41 @@ const frag = `
     vec3 grey = mix(vec3(0.02, 0.025, 0.03), vec3(0.58, 0.6, 0.63), uDay) * (1.0 - uCloudDark * 0.68);
     col = mix(col, grey, uOvercast);
 
-    // Stars (fade with daylight and cloud)
-    vec3 sd = d * 220.0;
-    float star = step(0.9975, hash3(floor(sd))) * smoothstep(0.0, 0.25, h);
-    float tw = 0.6 + 0.4 * sin(uTime * 3.0 + hash3(floor(sd)) * 40.0);
-    col += vec3(0.9, 0.95, 1.0) * star * tw * 2.2 * (1.0 - uDay) * (1.0 - uOvercast) * (1.0 - uCloud * 0.8);
+    // How much of the night sky shows through the weather: none in rain, storms or full overcast
+    float clearSky = clamp(1.0 - uOvercast * 1.35, 0.0, 1.0) * (1.0 - smoothstep(0.02, 0.2, uRain));
+
+    // Stars: each one a small round point at a random spot in its cell, sized to the pixel so it
+    // never shimmers or turns into a square, in warm and cool colours, many faint and a few bright.
+    // Two layers so they're dense but evenly spread. They twinkle more near the horizon.
+    vec3 stars = vec3(0.0);
+    float nightAmt = (1.0 - uDay) * clearSky * smoothstep(0.0, 0.12, h);
+    if (nightAmt > 0.001) {
+      for (int L = 0; L < 2; L++) {
+        float scale = L == 0 ? 160.0 : 330.0;
+        vec3 sd = d * scale;
+        vec3 cell = floor(sd);
+        float hv = hash3(cell + float(L) * 17.0);
+        if (hv > (L == 0 ? 0.985 : 0.992)) {
+          vec3 jit = vec3(hash3(cell + 11.3), hash3(cell + 27.1), hash3(cell + 41.7)) - 0.5;
+          vec3 c = normalize(cell + 0.5 + jit * 0.5) * scale;
+          float dist = length(sd - c);
+          float px = max(length(fwidth(sd)), 1e-4);
+          // Wider in the half-resolution river reflection, so a star stays a steady glint there
+          float r = max(px * mix(1.05, 1.9, uMirror), 0.05);
+          float mag = pow(hash3(cell + 5.0), L == 0 ? 3.0 : 8.0);
+          float energy = (0.25 + 3.5 * mag) * (0.05 * 0.05) / (r * r);
+          // A slow, gentle twinkle (fast flicker reads as choppy), stronger low in the sky
+          float tw = 1.0 - (0.08 + 0.22 * (1.0 - h)) * (0.5 + 0.5 * sin(uTime * (0.6 + hv * 1.8) + hv * 60.0));
+          vec3 tint = mix(vec3(1.0, 0.82, 0.65), vec3(0.72, 0.82, 1.0), hash3(cell + 3.0));
+          stars += tint * exp(-dist * dist / (r * r)) * min(energy, 2.4) * tw;
+        }
+      }
+      // A faint band of the Milky Way
+      float band = exp(-pow(dot(d, normalize(vec3(0.35, 0.55, 0.76))) / 0.2, 2.0));
+      float dust = texture(uNoise, d * 1.7).r;
+      stars += vec3(0.05, 0.055, 0.07) * band * smoothstep(0.3, 0.8, dust);
+    }
+    col += stars * nightAmt * 1.6;
 
     // Sun disc and glow
     float sunVis = (1.0 - uOvercast * 0.85);
@@ -117,14 +150,22 @@ const frag = `
     // Moon disc and halo
     float moonAmt = max(dot(d, uMoon), 0.0);
     float moonUp = clamp(uMoon.y * 4.0 + 0.2, 0.0, 1.0) * (1.0 - uDay);
-    col += vec3(0.85, 0.9, 1.0) * smoothstep(0.99955, 0.9997, moonAmt) * 3.5 * moonUp * (1.0 - uOvercast * 0.9);
-    col += vec3(0.4, 0.5, 0.7) * pow(moonAmt, 60.0) * 0.25 * moonUp * (1.0 - uOvercast * 0.7);
+    // A soft-edged disc with darker "seas", hidden completely behind rain and storm cloud
+    float mdisc = smoothstep(0.99952, 0.99968, moonAmt);
+    vec3 mt = normalize(cross(uMoon, vec3(0.0, 1.0, 0.0)) + 1e-4), mb = cross(mt, uMoon);
+    vec2 mp = vec2(dot(d, mt), dot(d, mb)) * 400.0;
+    float seas = texture(uNoise, vec3(mp * 0.035 + 0.2, 0.5)).r * 0.7 + texture(uNoise, vec3(mp * 0.1 + 0.6, 0.15)).r * 0.3;
+    vec3 moonCol = vec3(0.92, 0.93, 0.98) * mix(0.55, 1.0, smoothstep(0.3, 0.7, seas));
+    // Kept just under the bloom threshold so the disc and its seas stay crisp instead of a white blob
+    col += moonCol * mdisc * 1.05 * moonUp * clearSky;
+    col += vec3(0.4, 0.5, 0.7) * pow(moonAmt, 120.0) * 0.12 * moonUp * mix(clearSky, 1.0, 0.15) * (1.0 - smoothstep(0.02, 0.2, uRain));
 
     #if CLOUD_STEPS > 0
     if (d.y > 0.0) {
       vec3 sunDir = normalize(uSun.y > -0.1 ? uSun : uMoon);
-      float lightUp = uSun.y > -0.1 ? sunUp : 0.12 * clamp(uMoon.y * 4.0, 0.0, 1.0);
-      vec3 sunCol = mix(vec3(1.0, 0.55, 0.28), vec3(1.0, 0.96, 0.9), clamp(uSun.y * 3.0, 0.0, 1.0)) * 2.6 * lightUp * (1.0 - uOvercast * 0.7);
+      float lightUp = uSun.y > -0.1 ? sunUp : 0.12 * clamp(uMoon.y * 4.0, 0.0, 1.0) * clearSky;
+      // Sunlight warms toward sunset; moonlight is a cool silver
+      vec3 sunCol = (uSun.y > -0.1 ? mix(vec3(1.0, 0.55, 0.28), vec3(1.0, 0.96, 0.9), clamp(uSun.y * 3.0, 0.0, 1.0)) : vec3(0.72, 0.8, 1.0)) * 2.6 * lightUp * (1.0 - uOvercast * 0.7);
       vec3 ambTop = mix(vec3(0.02, 0.025, 0.04), vec3(0.42, 0.52, 0.68), uDay) * (1.0 - uCloudDark * 0.6) + dusk * uDusk * 0.25;
       vec3 ambBot = mix(vec3(0.01, 0.012, 0.02), vec3(0.3, 0.32, 0.34), uDay) * (1.0 - uCloudDark * 0.7);
       float cover = mix(0.44, 0.86, uCloud) + uOvercast * 0.15;
@@ -210,7 +251,7 @@ function cloudNoise(N = 64) {
 export function buildSky() {
   const uniforms = {
     uNoise: { value: cloudNoise() },
-    uSun: { value: new THREE.Vector3(0, 1, 0) }, uMoon: { value: new THREE.Vector3(0, -1, 0) }, uTime: { value: 0 },
+    uSun: { value: new THREE.Vector3(0, 1, 0) }, uMoon: { value: new THREE.Vector3(0, -1, 0) }, uTime: { value: 0 }, uRain: { value: 0 }, uMirror: { value: 0 },
     uDay: { value: 1 }, uDusk: { value: 0 }, uCloud: { value: 0.3 }, uCloudDark: { value: 0 }, uOvercast: { value: 0 },
     uHaze: { value: 0 }, uFogColor: { value: new THREE.Color() }, uFlash: { value: 0 }, uWind: { value: new THREE.Vector2(1, 0.3) },
   };

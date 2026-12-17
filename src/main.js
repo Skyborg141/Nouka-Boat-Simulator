@@ -21,6 +21,7 @@ import { buildPeople } from "./people.js";
 import { createGame } from "./game/game.js";
 import { cloudU, createReflection, createLensPass } from "./fx.js";
 import { loadAssets } from "./assets.js";
+import { gust, stormGust } from "./windfield.js";
 
 const $ = (id) => document.getElementById(id);
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -303,12 +304,23 @@ async function init() {
     const reach = biomeAt(boat.state.z);
     const waveAmp = Math.min(1.75, (0.15 + env.wave * 1.25) * (1 + reach.open * 0.4));
 
-    // Shared animation values
-    wind.uTime.value = t;
-    wind.uWind.value = env.wind;
-    wind.uWindDir.value.set(1, 0.35 + Math.sin(t * 0.05) * 0.2).normalize();
+    // Gusts: uneven storm gusts along the weather's wind, plus a tornado's spiralling wind when one is near
+    const wdx = 1, wdz = 0.35 + Math.sin(t * 0.05) * 0.2, wdl = Math.hypot(wdx, wdz);
+    const sg = stormGust(t, env.wind);
+    gust.x = (wdx / wdl) * sg + gust.tx; gust.z = (wdz / wdl) * sg + gust.tz;
+    gust.speed = Math.hypot(gust.x, gust.z);
+    const gustK = Math.min(1, gust.speed / 45);
 
-    boat.update(dt, t, input, { wind: env.wind, wave: waveAmp, night: env.night * (1 - env.day * 0.5), light: env.light, rain: env.rain });
+    // Shared animation values: trees, grass and rice bend harder and swing toward the gust
+    wind.uTime.value = t;
+    wind.uWind.value = env.wind + gustK * 1.1;
+    const gw = Math.min(1, gust.tornado / 15);
+    wind.uWindDir.value.set(wdx / wdl * (1 - gw) + (gust.x / (gust.speed || 1)) * gw, wdz / wdl * (1 - gw) + (gust.z / (gust.speed || 1)) * gw).normalize();
+    // Near a tornado the water heaps up into a short, steep chop
+    const chop = Math.min(0.9, gust.tornado / 45);
+    const waveAmpG = Math.min(2.4, waveAmp + chop);
+
+    boat.update(dt, t, input, { wind: env.wind, wave: waveAmpG, night: env.night * (1 - env.day * 0.5), light: env.light, rain: env.rain, gust });
     boatPos.copy(boat.group.position);
 
     // Camera
@@ -336,7 +348,7 @@ async function init() {
     chunks.update(dt, t, env, boatPos, camera, waveAmp);
     homeGroup.visible = Math.abs(boatPos.z - VILLAGE.z) < 1900;
     flockAt.lerp(boatPos, Math.min(1, dt * 0.05));
-    wu.uTime.value = t; wu.uAmp.value = waveAmp; wu.uRain.value = env.rain; wu.uFlow.value = 0.6 + env.wind * 0.8; wu.uDetail.value = 0.14 + env.wind * 0.42;
+    wu.uTime.value = t; wu.uAmp.value = waveAmpG; wu.uRain.value = env.rain; wu.uFlow.value = 0.6 + env.wind * 0.8 + gustK; wu.uDetail.value = 0.14 + env.wind * 0.42 + gustK * 0.35;
     terrain.uniforms.uWet.value = env.wet; terrain.uniforms.uTime.value = t;
     const glow = env.night;
     village.windowMat.emissiveIntensity = glow * (2.2 + Math.sin(t * 7) * 0.08);
@@ -362,6 +374,10 @@ async function init() {
       $("phase").textContent = atmo.phase();
       $("speed").textContent = `${env.speed < 0.3 ? "⏸" : env.speed > 2 ? "⏩" : "▶"} ${env.speed.toFixed(1)}×`;
       $("knots").textContent = `${Math.abs(boat.state.speed * 1.94).toFixed(1)} kn`;
+      const windKmh = Math.round((2 + env.wind * 40) + gust.speed * 3.6);
+      const wEl = $("windspeed");
+      wEl.textContent = `${windKmh} km/h`;
+      wEl.style.color = windKmh > 90 ? "#ff6b5a" : windKmh > 55 ? "#ffc14d" : "";
       const km = (boat.state.z - 18) / 1000;
       $("place").textContent = `${BIOME_NAME[biomeName(boat.state.z)]} · ${Math.abs(km) < 0.05 ? "home" : `${Math.abs(km).toFixed(1)} km ${km > 0 ? "downstream" : "upstream"}`}`;
     }
@@ -379,10 +395,12 @@ async function init() {
     lu.uSunAmt.value = inView * env.day * (1 - env.cur.overcast) * (1 - env.cur.fog * 20);
     lu.uSat.value = 1.06 - env.cur.overcast * 0.12 + env.dusk * 0.08;
     lu.uTint.value.set(1 + env.dusk * 0.04, 1, 1 - env.dusk * 0.03 + env.night * 0.04);
+    sky.uniforms.uMirror.value = 1;
     reflection.render(0);
+    sky.uniforms.uMirror.value = 0;
     composer.render(dt);
   }
-  window.__app = { atmo, boat, setCam, scene, renderer, camera, controls, people, village, chunks, water, game, riverX, heightAt };
+  window.__app = { atmo, boat, setCam, scene, renderer, camera, controls, people, village, chunks, water, game, riverX, heightAt, gust, stormGust };
   requestAnimationFrame(frame);
 }
 

@@ -7,6 +7,7 @@
 // Every threat is telegraphed (a red aiming line, a red ring where a grenade will land,
 // a crocodile lifting its head before it charges), so a careful skipper can always dodge.
 import * as THREE from "three";
+import { gust, tornadoWind } from "../windfield.js";
 import { A, pbr, geometryByMaterial } from "../assets.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { rng, clamp, lerp } from "../noise.js";
@@ -477,8 +478,11 @@ export function createHazards(scene, { T, audio }) {
     }
   }
 
+  let lastBoat = null;
   function update(dt, t, ctx) {
     const B = ctx.boat, st = B.state, light = ctx.env.light;
+    lastBoat = B;
+    gust.tx = gust.tz = gust.tornado = 0; // only a live tornado (below) adds its wind
     splash.update(dt, light); fire.update(dt, light);
     flash.intensity *= Math.exp(-dt * 9);
     if (!L) return { warn: null };
@@ -750,7 +754,14 @@ export function createHazards(scene, { T, audio }) {
       tw.uniforms.uLight.value = 0.55 + light * 0.6;
       tw.animate(dt, t);
       const d = Math.hypot(st.x - tn.x, st.z - tn.z);
-      audio.tornado = Math.max(0, 1 - d / 260) * Math.max(0, fade);
+      audio.tornado = Math.max(0, 1 - d / 320) * Math.max(0, fade);
+      // Its wind reaches far beyond the funnel: the boat drifts, heels and gets shoved off course
+      if (!st.dead) {
+        const w = tornadoWind(st.x - tn.x, st.z - tn.z, Math.max(0, fade));
+        gust.tx = w.x; gust.tz = w.z; gust.tornado = w.v;
+        if (w.v > 12) ctx.shake(Math.min(0.5, (w.v - 12) / 70));
+      }
+      if (d < 300 && d >= 140) say(1, "🌪 A tornado is coming — the wind is picking up!");
       if (d < 140) say(d < 45 ? 4 : 1, d < 45 ? "🌪 You're in the tornado's pull — full throttle away!" : "🌪 Tornado on the river — steer clear!");
       if (d < 50 && fade > 0.3 && !st.dead) {
         const k = Math.pow(1 - d / 50, 1.5) * fade, dx = (tn.x - st.x) / (d || 1), dz = (tn.z - st.z) / (d || 1);
@@ -808,6 +819,8 @@ export function createHazards(scene, { T, audio }) {
       for (let j = 0; j < n; j++) splash.spawn(x, y, z, (Math.random() - 0.5) * 6, 1 + Math.random() * 4, (Math.random() - 0.5) * 6, 1, 0.14, 0x7a5a38);
       for (let j = 0; j < n; j++) splash.spawn(x, y, z, (Math.random() - 0.5) * 4, 1 + Math.random() * 3, (Math.random() - 0.5) * 4, 0.9, 0.28, 0xe8eef0);
     },
+    // Testing: put a tornado d metres ahead of the boat
+    debugTornado(d = 120) { const B = lastBoat, st = B.state, f = B.forward; tornado = { x: st.x + f.x * d, z: st.z + f.z * d, vx: 0.5, vz: -1.5, age: 6, life: 90, wob: 0 }; },
     get debug() { return { crocs, shooters, police, coins, grenades, bullets, tornado, tw }; },
   };
 }

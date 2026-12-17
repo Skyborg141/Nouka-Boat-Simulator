@@ -69,6 +69,8 @@ Time is not yours to control: the clock runs through dawn, day, dusk and night, 
     - a crocodile with keeled scutes and a hinged jaw;
     - zebu cattle, goats, ducks and egrets.
 - **Sky:** volumetric clouds ray-marched through a 3D noise texture. Light scatters through them (silver linings, dark bases, storm towers) and they drift with the wind. Their cover and darkness follow the weather. Sunrise and sunset glow, sun and moon, stars, lightning and horizon haze matched to the fog.
+- **Night sky:** smooth, round stars in warm and cool colours (a few bright, many faint) that twinkle more near the horizon, a faint Milky Way, and a moon with darker seas. Rain, storms and full overcast hide the moon and stars completely, and the moonlight goes with them.
+- **Wind pressure:** storms blow in uneven gusts, and a tornado's spiralling wind is felt from about 300 m away, reaching over 150 km/h near the funnel. The wind pushes the boat sideways, swings the bow downwind, slows it against a headwind, heels it over in a side wind and tears the spray away. It also bends the trees toward the gust, heaps the water into a steep chop, slants the rain and howls louder. The HUD shows the wind speed, in amber then red as it gets dangerous. Bigger, heavier boats drift less; canopies and cabins catch more wind.
 - **River colour from real depth:** the river bed around the boat is sampled into a depth map. Water is dark green-brown where it's deep, silty and lighter in the shallows, with a broken foam line and little waves washing in at the shore.
 - **Graphics:** the river mirrors the banks, trees, houses and boats (rippled by the waves and stronger at low angles, like real water); boats leave a V-shaped foam wake that spreads and fades; cloud shadows drift across the land and water; rain drops run down the camera lens in the rain; sun shafts when you look toward a low sun; a soft vignette and colour grade that changes with the weather and time of day. **Graphics: Low / Medium / High** in the menu (phones start on Low: no reflections, lower resolution).
 
@@ -146,6 +148,7 @@ src/
   village.js     the home village: houses, haystacks, fence, ghat, lanterns
   boat.js        the six boats, engines and boatman, steering, damage and sinking, bilge water, spray, smoke, wake
   audio.js       synthesized ambient sound and sound effects
+  windfield.js   storm gusts and the tornado's wind field felt by the boat
   game/
     game.js      menus, levels, drop-offs, crash physics, HUD, boatyard, save and load screens
     hazards.js   police and coast guard boats, gang grenadiers, crocodiles, tornadoes, coins and the drop-off ghat

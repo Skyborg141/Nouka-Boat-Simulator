@@ -115,32 +115,118 @@ export function createLensPass() {
       uniform vec2 uSun; uniform float uSunAmt; uniform float uShafts; uniform float uVignette; uniform float uSat; uniform vec3 uTint;
       varying vec2 vUv;
       float h(vec2 p) { p = fract(p * vec2(234.34, 435.345)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
-      // Rain drops on the lens: each grid cell may hold a drop that slowly slides down, then a new one forms
-      vec2 drops(vec2 uv, float scale, float speed, out float edge) {
-        vec2 a = vec2(uRes.x / uRes.y, 1.0);
-        vec2 st = uv * a * scale;
-        st.y += uTime * 0.02 * speed;
-        vec2 id = floor(st), f = fract(st) - 0.5;
-        float r1 = h(id), r2 = h(id + 7.1), r3 = h(id + 3.3);
-        float life = fract(uTime * (0.08 + r3 * 0.1) * speed + r1);
-        vec2 c = vec2((r2 - 0.5) * 0.55, 0.3 - life * life * 0.8);
-        float rad = 0.12 + r3 * 0.16;
-        vec2 d = (f - c) * vec2(1.0, 0.85);
-        float dist = length(d);
-        float present = step(r1, uRain * 0.85) * smoothstep(1.0, 0.85, life) * smoothstep(0.0, 0.08, life);
-        float m = smoothstep(rad, rad * 0.6, dist) * present;
-        edge = smoothstep(rad * 0.55, rad, dist) * m;
-        return d / rad * m;
+
+      // ---- Rain on the lens ----
+      // A water drop on the glass is a tiny out-of-focus lens: it shows a flipped, shrunken, blurred
+      // copy of what's behind it, with a darker rim where light bends away and a faint highlight.
+      // d: offset from the drop centre, r: radius (both in screen-height units); seed varies the outline.
+      // Returns the sampling offset (xy), coverage (z) and rim darkness (w).
+      vec4 bead(vec2 d, float r, float seed) {
+        float ang = atan(d.y, d.x);
+        // Irregular outline, and heavier (rounder, lower) at the bottom like real hanging water
+        float rr = r * (1.0 + 0.11 * sin(ang * 2.0 + seed * 6.3) + 0.06 * sin(ang * 3.0 + seed * 13.0));
+        vec2 dd = d * vec2(1.0, d.y < 0.0 ? 0.9 : 1.08);
+        float q = length(dd) / rr;
+        if (q >= 1.0) return vec4(0.0);
+        float m = smoothstep(1.0, 0.72, q);               // soft, defocused edge
+        // Tiny droplets are soft specks: only bigger drops show a dark refracting rim
+        float rim = smoothstep(0.45, 0.92, q) * m * smoothstep(0.003, 0.014, r);
+        m *= mix(0.55, 1.0, smoothstep(0.002, 0.01, r));
+        // Inverted, minified view through the drop, plus the refraction of its curved surface
+        vec2 off = -d * 2.4 - dd / max(sqrt(1.0 - q * q), 0.25) * rr * 0.35;
+        return vec4(off * m, m, rim);
       }
+      void addBead(inout vec4 acc, vec4 b) { if (b.z > acc.z) acc = vec4(b.xy, b.z, max(acc.w, b.w)); else acc.w = max(acc.w, b.w * 0.5); }
+
+      // Beads that sit on the glass: they form as the rain hits, stay a while, and dry off
+      void staticLayer(inout vec4 acc, vec2 uv, float scale, float rmin, float rmax, float density, float rate, float wiped) {
+        float asp = uRes.x / uRes.y;
+        vec2 st = vec2(uv.x * asp, uv.y) * scale;
+        vec2 id = floor(st), f = fract(st) - 0.5;
+        float r1 = h(id), r2 = h(id + 7.13), r3 = h(id + 3.37), r4 = h(id + 9.71);
+        float life = fract(uTime * rate * (0.6 + r3) + r1);
+        float on = step(r4, density) * smoothstep(0.0, 0.04, life) * smoothstep(1.0, 0.6, life) * (1.0 - wiped);
+        if (on <= 0.0) return;
+        vec2 c = vec2(r1 - 0.5, r2 - 0.5) * 0.5;
+        float rad = mix(rmin, rmax, r3 * r3);            // mostly small, a few big
+        vec4 b = bead((f - c) / scale, rad / scale, r2);
+        b.z *= on; b.xy *= on; b.w *= on;
+        addBead(acc, b);
+      }
+
+      // Bigger drops that cling, then slip and run down in a wobbly path, wiping a clear streak
+      // through the mist and leaving a line of tiny beads behind. Returns how wiped this point is.
+      float runners(inout vec4 acc, vec2 uv, float cols, float seedOff) {
+        float asp = uRes.x / uRes.y;
+        float x = uv.x * asp * cols / asp;               // columns 1/cols of the screen width wide
+        float id = floor(x) + seedOff;
+        float r1 = h(vec2(id, 1.3)), r2 = h(vec2(id, 7.7)), r3 = h(vec2(id, 4.1));
+        if (r1 > uRain * 0.75) return 0.0;
+        // Stick-slip motion: pauses, then a quick lurch (monotone, so it never runs uphill)
+        float speed = 0.035 + r2 * 0.05;
+        float p = fract(uTime * speed + r3);
+        float k = 5.0 + floor(r2 * 4.0);
+        float travel = p - sin(p * 6.2832 * k) / (6.2832 * k);
+        float yHead = 1.15 - travel * 1.45;
+        // The path wobbles as it goes down (a function of height, so the trail follows it)
+        #define PATH(y) ((r2 - 0.5) * 0.45 + 0.13 * sin((y) * 17.0 + r1 * 40.0) + 0.05 * sin((y) * 41.0 + r3 * 20.0))
+        // The drop moves as one piece (its centre follows the path); the trail follows the path point by point
+        vec2 d = vec2((fract(x) - 0.5 - PATH(yHead)) / cols * asp, uv.y - yHead);
+        float rh = 0.016 + 0.016 * r3;
+        vec4 b = bead(vec2(d.x, d.y * 0.82), rh, r1);
+        d.x = (fract(x) - 0.5 - PATH(uv.y)) / cols * asp;
+        addBead(acc, b);
+        // The trail above the moving drop
+        float above = uv.y - yHead;
+        float L = 0.18 + 0.3 * r2;
+        if (above > 0.0 && above < L) {
+          float fade = 1.0 - above / L;
+          float wiped = smoothstep(rh * 0.95, rh * 0.4, abs(d.x)) * fade;
+          // Tiny beads left behind at fixed spots on the glass
+          float n = 70.0;
+          float cell = floor(uv.y * n);
+          float th = h(vec2(id, cell));
+          if (th < 0.55) {
+            vec2 td = vec2(d.x + (th - 0.27) * rh * 0.8, fract(uv.y * n) - 0.5) ;
+            td.y /= n;
+            vec4 tb = bead(td, rh * (0.18 + 0.3 * th) * fade, th);
+            addBead(acc, tb);
+          }
+          return wiped;
+        }
+        return 0.0;
+      }
+
+      // Soft-focus sample: drops on the lens are far out of focus
+      vec3 soft(vec2 uv, float r) {
+        vec2 px = vec2(r * uRes.y / uRes.x, r);
+        return (texture2D(tDiffuse, uv).rgb * 2.0 + texture2D(tDiffuse, uv + vec2(px.x, px.y * 0.5)).rgb + texture2D(tDiffuse, uv + vec2(-px.x, -px.y * 0.5)).rgb
+          + texture2D(tDiffuse, uv + vec2(-px.x * 0.5, px.y)).rgb + texture2D(tDiffuse, uv + vec2(px.x * 0.5, -px.y)).rgb) / 6.0;
+      }
+
       void main() {
         vec2 uv = vUv;
-        // Lens drops bend the image behind them
         if (uRain > 0.01) {
-          float e1, e2;
-          vec2 o = drops(uv, 7.0, 1.0, e1) * 0.018 + drops(uv + 0.37, 15.0, 1.6, e2) * 0.008;
-          uv -= o;
-          vec3 c = texture2D(tDiffuse, uv).rgb;
-          c += (e1 + e2 * 0.6) * 0.06;
+          vec4 acc = vec4(0.0);
+          float wiped = 0.0;
+          wiped = max(wiped, runners(acc, uv, 7.0, 0.0));
+          wiped = max(wiped, runners(acc, uv + vec2(0.071, 0.0), 11.0, 50.0));
+          // A haze of fine droplets that builds up with the rain, wiped where runners pass
+          staticLayer(acc, uv, 55.0, 0.08, 0.26, uRain * 0.55, 0.05, wiped);
+          staticLayer(acc, uv + 0.21, 30.0, 0.1, 0.3, uRain * 0.38, 0.035, wiped);
+          staticLayer(acc, uv + 0.53, 13.0, 0.12, 0.34, uRain * 0.28, 0.025, wiped);
+          vec3 base = texture2D(tDiffuse, uv).rgb;
+          // Overall, a wet lens softens the picture a little in heavy rain
+          base = mix(base, soft(uv, 0.0035), uRain * 0.35 * (1.0 - wiped));
+          vec3 c = base;
+          if (acc.z > 0.0) {
+            vec3 seen = soft(uv + acc.xy, 0.004 + 0.004 * acc.z);
+            float lum = dot(seen, vec3(0.2126, 0.7152, 0.0722));
+            seen *= 1.06;
+            seen *= 1.0 - acc.w * 0.45;                // dark refracting rim
+            seen += vec3(0.9, 0.95, 1.0) * acc.w * acc.z * 0.05 * min(lum * 2.0 + 0.1, 1.0);
+            c = mix(base, seen, acc.z);
+          } else if (acc.w > 0.0) c *= 1.0 - acc.w * 0.2;
           gl_FragColor = vec4(c, 1.0);
         } else gl_FragColor = texture2D(tDiffuse, uv);
         vec3 col = gl_FragColor.rgb;

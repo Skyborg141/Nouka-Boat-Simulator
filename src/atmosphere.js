@@ -1,6 +1,7 @@
 // Weather, time of day, lights, fog, rain and lightning.
 // You choose the weather; time runs by itself with a speed that drifts randomly.
 import * as THREE from "three";
+import { gust } from "./windfield.js";
 import { clamp, lerp, smoothstep, rng } from "./noise.js";
 
 export const WEATHERS = {
@@ -182,6 +183,7 @@ export function createAtmosphere({ scene, renderer, sky, T }) {
     const u = sky.uniforms;
     u.uSun.value.copy(env.sunDir); u.uMoon.value.copy(env.moonDir); u.uTime.value = simTime;
     u.uDay.value = env.day; u.uDusk.value = env.dusk; u.uCloud.value = c.cloud; u.uCloudDark.value = c.dark;
+    u.uRain.value = c.rain;
     u.uOvercast.value = c.overcast; u.uFlash.value = env.flash * 0.9; u.uWind.value.set(1 + c.wind * 6, 0.4 + c.wind * 2);
     u.uHaze.value = clamp(c.fog * 30, 0, 1);
 
@@ -204,7 +206,8 @@ export function createAtmosphere({ scene, renderer, sky, T }) {
       sun.intensity = 3.2 * smoothstep(-0.02, 0.2, env.sunDir.y) * Math.max(dim - c.overcast * 0.2, 0.08);
     } else {
       sun.color.setRGB(0.6, 0.7, 1.0);
-      sun.intensity = 0.55 * smoothstep(-0.05, 0.25, env.moonDir.y) * (1 - c.overcast * 0.8);
+      // No moonlight (or moon shadows, or a moon glint on the water) when rain clouds hide it
+      sun.intensity = 0.55 * smoothstep(-0.05, 0.25, env.moonDir.y) * Math.max(0, 1 - c.overcast * 1.35) * (1 - smoothstep(0.02, 0.2, c.rain));
     }
     sun.castShadow = sun.intensity > 0.05;
     hemi.intensity = lerp(0.07, 0.55, env.day) * (0.7 + 0.3 * dim) + env.flash * 0.7;
@@ -215,7 +218,8 @@ export function createAtmosphere({ scene, renderer, sky, T }) {
 
     // Rain follows the camera
     rainU.uTime.value = simTime; rainU.uCam.value.copy(camera.position); rainU.uRain.value = c.rain;
-    rainU.uWind.value.set(c.wind * 0.9, c.wind * 0.3); rainU.uLight.value = env.light;
+    // Rain slants with the wind, and much harder in gusts and near a tornado
+    rainU.uWind.value.set(c.wind * 0.9 + gust.x * 0.05, c.wind * 0.3 + gust.z * 0.05); rainU.uLight.value = env.light;
     rain.visible = c.rain > 0.01;
 
     envTimer -= dt;

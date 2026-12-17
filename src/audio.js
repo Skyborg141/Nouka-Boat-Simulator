@@ -1,3 +1,4 @@
+import { gust } from "./windfield.js";
 // Ambient sound made on the fly with Web Audio (no sound files):
 // rain, wind, thunder, water lapping, crickets at night, birdsong by day and the boat's engine.
 export function createAudio() {
@@ -143,8 +144,10 @@ export function createAudio() {
     const s = (p, v) => p.gain.gain.setTargetAtTime(v, ctx.currentTime, 0.4); // p.gain is a GainNode
     s(g.rain, env.rain * 0.35);
     s(g.rainLow, env.rain * 0.4);
-    g.wind.f.frequency.setTargetAtTime(250 + env.wind * 500 + Math.sin(ctx.currentTime * 0.5) * 120 * env.wind, ctx.currentTime, 0.5);
-    s(g.wind, 0.05 + env.wind * 0.45);
+    // Gusts and tornado winds howl louder and higher
+    const gw = Math.min(1, gust.speed / 50);
+    g.wind.f.frequency.setTargetAtTime(250 + env.wind * 500 + gw * 700 + Math.sin(ctx.currentTime * 0.5) * 120 * env.wind, ctx.currentTime, 0.3);
+    s(g.wind, 0.05 + env.wind * 0.45 + gw * 0.55);
     s(g.water, 0.08 + Math.min(Math.abs(boatSpeed), 7) * 0.03 + env.wave * 0.1);
     s(g.crickets, env.night * (1 - env.rain) * (1 - env.wind) * 0.025);
     s(g.tornado, tornadoLevel * 1.4);
