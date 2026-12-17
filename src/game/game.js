@@ -437,6 +437,8 @@ export function createGame({ scene, T, boat, atmo, audio, teleport, setWeatherUI
     get mode() { return mode; },
     // Simulation stops while a menu covers a level or free roam
     get frozen() { return paused || mode === "quit" || (["brief", "result", "sunk", "yard", "save", "load"].includes(mode) && level !== null && mode !== "brief"); },
+    // A menu screen is up (title, pause, boatyard, save/load, results…)
+    get menuOpen() { return menu.classList.contains("show"); },
     get canSteer() { return (mode === "play" || mode === "free") && !paused; },
     get weatherFree() { return mode === "free"; },
     get shake() { return shakeAmt; },

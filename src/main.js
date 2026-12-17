@@ -365,7 +365,11 @@ async function init() {
     bloom.strength = lerp(0.85, 0.35, env.day) + env.flash * 0.15;
 
     game.update(dt, t, { env, amp: waveAmp, camera });
-    try { audio.update(dt, env, boat.state.speed, boat.state.dead ? 0 : boat.state.rpm); } catch (e) { console.warn(e); } // sound must never stop the game
+    try {
+      // While a menu is open only the menu clicks are heard: the engine, weather and river go quiet
+      audio.setWorld(!game.menuOpen);
+      audio.update(dt, env, boat.state.speed, boat.state.dead ? 0 : boat.state.rpm);
+    } catch (e) { console.warn(e); } // sound must never stop the game
 
     hudT -= dt;
     if (hudT <= 0) {
@@ -400,7 +404,7 @@ async function init() {
     sky.uniforms.uMirror.value = 0;
     composer.render(dt);
   }
-  window.__app = { atmo, boat, setCam, scene, renderer, camera, controls, people, village, chunks, water, game, riverX, heightAt, gust, stormGust };
+  window.__app = { atmo, boat, setCam, scene, renderer, camera, controls, people, village, chunks, water, game, riverX, heightAt, gust, stormGust, audio };
   requestAnimationFrame(frame);
 }
 
