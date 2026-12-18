@@ -223,18 +223,31 @@ export function createGame({ scene, T, boat, atmo, audio, teleport, setWeatherUI
   function previewBoat() { if (mode === "yard" || mode === "title") { boat.setSpec(boatStats(profile.boat, profile.upg[profile.boat])); } }
 
   // ---- Save / load slots ----
+  // A slot waiting for "are you sure?" before it's deleted
+  let confirmDel = null;
+  function slotRow(id, label, info, kind, p) {
+    if (p && confirmDel === String(id)) {
+      const name = id === "auto" ? "the autosave" : `slot ${id}`;
+      return `<div class="slot confirm"><div class="sn">${label}</div><div class="si"><b>Delete ${name}?</b><small>This save will be gone for good.</small></div>${btn("delyes", "Delete", "small danger", `data-slot="${id}"`)}${btn("delno", "Cancel", "small ghost")}</div>`;
+    }
+    const act = kind === "save"
+      ? (id === "auto" ? "" : btn("dosave", p ? "Overwrite" : "Save here", "small primary", `data-slot="${id}"`))
+      : p ? btn("doload", "Load", "small primary", `data-slot="${id}"`) : "";
+    const del = p ? btn("del", "Delete", "small del", `data-slot="${id}"`) : "";
+    return `<div class="slot"><div class="sn">${label}</div><div class="si">${info}</div>${act || "<span></span>"}${del || "<span></span>"}</div>`;
+  }
   function slots(kind) {
-    const from = mode;
+    // Re-drawing the same menu (after saving or deleting) keeps where Back returns to
+    const from = mode === kind ? slotsFrom : mode;
     mode = kind;
     const rows = [];
     for (let i = 1; i <= SLOTS; i++) {
       const p = readSlot(i);
       const info = p ? `<b>Level ${p.level}</b> · ${esc(rankOf(p.level))} · 🪙 ${fmt(p.coins)} · ${esc(boatById(p.boat).name)}<small>${new Date(p.savedAt || p.created).toLocaleString()}</small>` : `<span class="empty">Empty slot</span>`;
-      const act = kind === "save" ? btn("dosave", p ? "Overwrite" : "Save here", "small primary", `data-slot="${i}"`) : p ? btn("doload", "Load", "small primary", `data-slot="${i}"`) : "";
-      rows.push(`<div class="slot"><div class="sn">${i}</div><div class="si">${info}</div>${act}${p && kind === "load" ? btn("del", "🗑", "tiny ghost", `data-slot="${i}"`) : ""}</div>`);
+      rows.push(slotRow(i, i, info, kind, p));
     }
     const auto = readSlot("auto");
-    if (kind === "load" && auto) rows.unshift(`<div class="slot"><div class="sn">A</div><div class="si"><b>Autosave · Level ${auto.level}</b> · 🪙 ${fmt(auto.coins)} · ${esc(boatById(auto.boat).name)}<small>${new Date(auto.savedAt || auto.created).toLocaleString()}</small></div>${btn("doload", "Load", "small primary", `data-slot="auto"`)}</div>`);
+    if (auto) rows.unshift(slotRow("auto", "A", `<b>Autosave · Level ${auto.level}</b> · 🪙 ${fmt(auto.coins)} · ${esc(boatById(auto.boat).name)}<small>${new Date(auto.savedAt || auto.created).toLocaleString()}</small>`, kind, auto));
     show(`<h2>${kind === "save" ? "💾 Save game" : "📂 Load game"}</h2>
       <p class="sub">${kind === "save" ? "Saves your level, coins, boats and upgrades in this browser." : "Pick a save to continue from."}</p>
       <div class="slots">${rows.join("")}</div>
@@ -283,11 +296,17 @@ export function createGame({ scene, T, boat, atmo, audio, teleport, setWeatherUI
       case "upg": { const b = boatById(d.id), u = profile.upg[b.id], cost = upgradeCost(b, u[d.k]);
         if (profile.coins < cost) { toast(`You need 🪙 ${fmt(cost - profile.coins)} more`); return; }
         profile.coins -= cost; u[d.k]++; audio.sfx("buy"); writeSlot("auto", profile); yard(); break; }
-      case "save": if (!profile) profile = newProfile(); slots("save"); break;
-      case "load": slots("load"); break;
-      case "dosave": if (writeSlot(d.slot, profile)) { toast(`Saved to slot ${d.slot}`); slots("save"); } else toast("Couldn't save: this browser is blocking storage"); break;
+      case "save": if (!profile) profile = newProfile(); confirmDel = null; slots("save"); break;
+      case "load": confirmDel = null; slots("load"); break;
+      case "dosave": confirmDel = null; if (writeSlot(d.slot, profile)) { toast(`Saved to slot ${d.slot}`); slots("save"); } else toast("Couldn't save: this browser is blocking storage"); break;
       case "doload": { const p = readSlot(d.slot); if (p) { profile = p; writeSlot("auto", p); toast(d.slot === "auto" ? "Autosave loaded" : `Loaded slot ${d.slot}`); title(); } break; }
-      case "del": deleteSlot(d.slot); slots("load"); break;
+      // Delete asks first: the row turns into "Delete slot N?  [Delete] [Cancel]"
+      case "del": confirmDel = String(d.slot); slots(mode === "save" ? "save" : "load"); break;
+      case "delno": confirmDel = null; slots(mode === "save" ? "save" : "load"); break;
+      case "delyes": {
+        deleteSlot(d.slot); confirmDel = null;
+        toast(d.slot === "auto" ? "Autosave deleted" : `Slot ${d.slot} deleted`);
+        slots(mode === "save" ? "save" : "load"); break; }
       case "export": exportProfile(profile); break;
       case "slotback": backFromSlots(); break;
       case "resume": resume(); break;

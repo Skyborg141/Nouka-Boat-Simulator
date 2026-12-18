@@ -106,6 +106,9 @@
     .upg b { font-size: 12px; color: var(--accent); }
     .slots { display: grid; gap: 8px; text-align: left; }
     .slot { display: grid; grid-template-columns: 30px 1fr auto auto; align-items: center; gap: 10px; padding: 10px 12px; background: rgba(255,255,255,0.05); border-radius: 12px; font-size: 14px; }
+    .mbtn.del { background: transparent; color: #ff9a85; border-color: rgba(255,120,100,0.35); } .mbtn.del:hover { background: rgba(255,90,70,0.15); }
+    .mbtn.danger { background: #d9472f; color: #fff; border-color: transparent; } .mbtn.danger:hover { background: #ef5a40; }
+    .slot.confirm { background: rgba(217,71,47,0.16); box-shadow: inset 0 0 0 1px rgba(255,110,90,0.35); }
     .slot .sn { font-weight: 800; color: var(--accent); font-size: 18px; text-align: center; }
     .slot small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; } .slot .empty { color: var(--muted); }
 
