@@ -143,7 +143,12 @@ const frag = `
     col += stars * nightAmt * 1.6;
 
     // Sun disc and glow
+    #if CLOUD_STEPS > 0
+    // The real clouds drawn below cover the sun; here only haze dims it, so it blazes through gaps
+    float sunVis = 1.0 - uOvercast * 0.35;
+    #else
     float sunVis = (1.0 - uOvercast * 0.85);
+    #endif
     col += vec3(1.0, 0.92, 0.75) * pow(sunAmt, 900.0) * 60.0 * sunUp * sunVis;
     col += vec3(1.0, 0.75, 0.45) * pow(sunAmt, 12.0) * 0.45 * sunUp * sunVis;
 
@@ -268,5 +273,41 @@ export function buildSky() {
     if (mat.defines.CLOUD_STEPS === a) return;
     mat.defines.CLOUD_STEPS = a; mat.defines.LIGHT_STEPS = b; mat.needsUpdate = true;
   };
-  return { mesh, uniforms, envScene, setQuality };
+  // How much sunlight (or moonlight) gets through the clouds right now: the same cloud field the sky
+  // draws, marched toward the light from where you stand. 1 = clear, 0 = fully behind cloud.
+  const N = 64, nd = uniforms.uNoise.value.image.data;
+  const tex3 = (x, y, z) => {
+    x = (x - Math.floor(x)) * N - 0.5; y = (y - Math.floor(y)) * N - 0.5; z = (z - Math.floor(z)) * N - 0.5;
+    const x0 = Math.floor(x), y0 = Math.floor(y), z0 = Math.floor(z), fx = x - x0, fy = y - y0, fz = z - z0;
+    const at = (i, j, k) => nd[((i % N) + N) % N + N * ((((j % N) + N) % N) + N * (((k % N) + N) % N))] / 255;
+    const l = (a, b, t) => a + (b - a) * t;
+    return l(l(l(at(x0, y0, z0), at(x0 + 1, y0, z0), fx), l(at(x0, y0 + 1, z0), at(x0 + 1, y0 + 1, z0), fx), fy),
+             l(l(at(x0, y0, z0 + 1), at(x0 + 1, y0, z0 + 1), fx), l(at(x0, y0 + 1, z0 + 1), at(x0 + 1, y0 + 1, z0 + 1), fx), fy), fz);
+  };
+  const sstep = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+  function cloudDensity(px, py, pz, cover) {
+    const U = uniforms, CB = 1500, CT = 2900;
+    const hgt = Math.min(1, Math.max(0, (py - CB) / (CT - CB)));
+    const grad = sstep(0, 0.12, hgt) * sstep(1, 0.35 + 0.4 * U.uCloudDark.value, hgt);
+    const dx = U.uWind.value.x * U.uTime.value * 9, dz = U.uWind.value.y * U.uTime.value * 9;
+    const qx = (px + dx) * 0.00022, qy = py * 0.00022, qz = (pz + dz) * 0.00022;
+    const base = tex3(qx, qy, qz);
+    const wmap = tex3(qx * 0.18, qz * 0.18, 0.37);
+    const cov = Math.min(1, Math.max(0, cover + (wmap - 0.5) * 0.5));
+    return Math.min(1, Math.max(0, (base * grad - (1 - cov)) / Math.max(cov, 0.05)));
+  }
+  function lightThroughClouds(dir) {
+    const U = uniforms;
+    if (dir.y <= -0.02) return 1;
+    const cover = (0.44 + (0.86 - 0.44) * U.uCloud.value) + U.uOvercast.value * 0.15;
+    const dy = dir.y + 0.035, t0 = 1500 / dy, t1 = 2900 / dy;
+    const len = Math.min(t1 - t0, 4800), steps = 12, st = len / steps;
+    let od = 0;
+    for (let i = 0; i < steps; i++) {
+      const t = t0 + st * (i + 0.5);
+      od += cloudDensity(dir.x * t, t * dy, dir.z * t, cover) * st;
+    }
+    return Math.exp(-od * 0.0055 * (1 + U.uCloudDark.value));
+  }
+  return { mesh, uniforms, envScene, setQuality, lightThroughClouds };
 }

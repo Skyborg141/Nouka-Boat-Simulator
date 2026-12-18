@@ -5,7 +5,7 @@ import { gust } from "./windfield.js";
 import { clamp, lerp, smoothstep, rng } from "./noise.js";
 
 export const WEATHERS = {
-  sunny:   { label: "Sunny",   icon: "☀️", rain: 0,    wind: 0.12, cloud: 0.22, dark: 0,    overcast: 0,    fog: 0.0012, wave: 0.18, lightning: 0 },
+  sunny:   { label: "Sunny",   icon: "☀️", rain: 0,    wind: 0.12, cloud: 0.22, dark: 0,    overcast: 0,    fog: 0.0008, wave: 0.18, lightning: 0 },
   cloudy:  { label: "Cloudy",  icon: "☁️", rain: 0,    wind: 0.3,  cloud: 0.8,  dark: 0.3,  overcast: 0.5,  fog: 0.0028, wave: 0.28, lightning: 0 },
   fog:     { label: "Fog",     icon: "🌫️", rain: 0,    wind: 0.04, cloud: 0.55, dark: 0.1,  overcast: 0.75, fog: 0.028,  wave: 0.06, lightning: 0 },
   monsoon: { label: "Monsoon", icon: "🌧️", rain: 0.8,  wind: 0.42, cloud: 0.97, dark: 0.65, overcast: 0.88, fog: 0.0085, wave: 0.42, lightning: 0.09 },
@@ -199,22 +199,29 @@ export function createAtmosphere({ scene, renderer, sky, T }) {
     // Sun by day, moon by night (only one shadow-casting light)
     const useSun = env.sunDir.y > -0.02;
     const dir = useSun ? env.sunDir : env.moonDir;
+    // Is the sun (or moon) behind a cloud right now? Smoothed, as a cloud's edge slides across it
+    const through = sky.lightThroughClouds(dir);
+    env.sunT = env.sunT === undefined ? through : lerp(env.sunT, through, 1 - Math.exp(-dt * 2.5));
+    const lit = env.sunT;
     sun.position.copy(focus).addScaledVector(dir, 200);
     sun.target.position.copy(focus);
     if (useSun) {
-      sun.color.setRGB(1, lerp(0.62, 0.96, smoothstep(0.0, 0.35, env.sunDir.y)), lerp(0.4, 0.9, smoothstep(0.0, 0.35, env.sunDir.y)));
-      sun.intensity = 3.2 * smoothstep(-0.02, 0.2, env.sunDir.y) * Math.max(dim - c.overcast * 0.2, 0.08);
+      // Warm, strong sunshine in clear weather; behind a cloud only a little direct light gets through
+      const clear = 1 - c.overcast;
+      sun.color.setRGB(1, lerp(0.62, lerp(0.93, 0.96, c.overcast), smoothstep(0.0, 0.35, env.sunDir.y)), lerp(0.4, lerp(0.8, 0.9, c.overcast), smoothstep(0.0, 0.35, env.sunDir.y)));
+      sun.intensity = lerp(3.2, 4.1, clear) * smoothstep(-0.02, 0.2, env.sunDir.y) * Math.max(1 - c.overcast * 0.35 - c.dark * 0.45, 0.08) * lerp(0.06, 1, Math.pow(lit, 1.5));
     } else {
       sun.color.setRGB(0.6, 0.7, 1.0);
       // No moonlight (or moon shadows, or a moon glint on the water) when rain clouds hide it
-      sun.intensity = 0.55 * smoothstep(-0.05, 0.25, env.moonDir.y) * Math.max(0, 1 - c.overcast * 1.35) * (1 - smoothstep(0.02, 0.2, c.rain));
+      sun.intensity = 0.55 * smoothstep(-0.05, 0.25, env.moonDir.y) * Math.max(0, 1 - c.overcast * 1.35) * (1 - smoothstep(0.02, 0.2, c.rain)) * lit;
     }
     sun.castShadow = sun.intensity > 0.05;
-    hemi.intensity = lerp(0.07, 0.55, env.day) * (0.7 + 0.3 * dim) + env.flash * 0.7;
+    // When a cloud covers the sun the whole sky glows instead: softer, brighter fill light
+    hemi.intensity = lerp(0.07, 0.55, env.day) * (0.7 + 0.3 * dim) + (useSun ? (1 - lit) * 0.2 * env.day * (1 - c.dark) : 0) + env.flash * 0.7;
     hemi.color.copy(skyCol).lerp(tmp.setRGB(0.75, 0.85, 1), 0.4);
     scene.environmentIntensity = lerp(0.3, 0.85, env.day) * (0.55 + 0.45 * dim) + env.flash * 0.25;
     env.light = lerp(0.18, 1, env.day) * (0.5 + 0.5 * dim) + env.flash * 0.5;
-    renderer.toneMappingExposure = lerp(1.15, 0.92, env.day);
+    renderer.toneMappingExposure = lerp(1.15, lerp(0.95, 0.92, c.overcast), env.day);
 
     // Rain follows the camera
     rainU.uTime.value = simTime; rainU.uCam.value.copy(camera.position); rainU.uRain.value = c.rain;

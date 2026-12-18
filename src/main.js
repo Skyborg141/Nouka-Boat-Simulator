@@ -396,7 +396,8 @@ async function init() {
     sunScreen.copy(camera.position).addScaledVector(env.sunDir, 1000).project(camera);
     const inView = sunScreen.z < 1 ? Math.max(0, 1 - Math.max(Math.abs(sunScreen.x), Math.abs(sunScreen.y)) * 0.7) : 0;
     lu.uSun.value.set(sunScreen.x * 0.5 + 0.5, sunScreen.y * 0.5 + 0.5);
-    lu.uSunAmt.value = inView * env.day * (1 - env.cur.overcast) * (1 - env.cur.fog * 20);
+    // Sun glare only when the sun is actually out (not behind a cloud)
+    lu.uSunAmt.value = inView * env.day * (1 - env.cur.overcast * 0.6) * (1 - env.cur.fog * 20) * (env.sunT ?? 1);
     lu.uSat.value = 1.06 - env.cur.overcast * 0.12 + env.dusk * 0.08;
     lu.uTint.value.set(1 + env.dusk * 0.04, 1, 1 - env.dusk * 0.03 + env.night * 0.04);
     sky.uniforms.uMirror.value = 1;
